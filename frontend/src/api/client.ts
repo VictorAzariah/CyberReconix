@@ -1,0 +1,138 @@
+import type {
+  AIConfigPublic,
+  Asset,
+  Finding,
+  GlobalSettings,
+  OverviewData,
+  Project,
+  ScanTask,
+  ScopePolicy,
+  ToolsSummary,
+} from '../types'
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  })
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`
+    try {
+      const data = await resp.json()
+      if (data?.detail) detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)
+    } catch {
+      // ignore non-json
+    }
+    throw new Error(detail)
+  }
+  return resp.json() as Promise<T>
+}
+
+export const api = {
+  getOverview: () => request<OverviewData>('/api/overview'),
+  listProjects: () => request<Project[]>('/api/projects'),
+  createProject: (body: { name: string; description: string; notes: string; scope: ScopePolicy }) =>
+    request<Project>('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
+  getProject: (id: string) => request<Project>(`/api/projects/${id}`),
+  updateProject: (id: string, body: { name?: string; description?: string; notes?: string }) =>
+    request<Project>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteProject: (id: string) => request<{ status: string }>(`/api/projects/${id}`, { method: 'DELETE' }),
+  getScope: (id: string) => request<ScopePolicy>(`/api/projects/${id}/scope`),
+  updateScope: (id: string, scope: ScopePolicy) =>
+    request<ScopePolicy>(`/api/projects/${id}/scope`, { method: 'PUT', body: JSON.stringify(scope) }),
+
+  validateIps: (project_id: string, raw_input: string) =>
+    request<Record<string, unknown>>('/api/validate/ips', { method: 'POST', body: JSON.stringify({ project_id, raw_input }) }),
+  validatePorts: (project_id: string, raw_input: string) =>
+    request<Record<string, unknown>>('/api/validate/ports', { method: 'POST', body: JSON.stringify({ project_id, raw_input }) }),
+  validateUrls: (project_id: string, raw_input: string) =>
+    request<Record<string, unknown>>('/api/validate/urls', { method: 'POST', body: JSON.stringify({ project_id, raw_input }) }),
+
+  launchMode1: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/mode1', { method: 'POST', body: JSON.stringify(body) }),
+  launchMode2: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/mode2', { method: 'POST', body: JSON.stringify(body) }),
+  launchMode3: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/mode3', { method: 'POST', body: JSON.stringify(body) }),
+  launchSubdomain: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/subdomain', { method: 'POST', body: JSON.stringify(body) }),
+  launchCloud: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/cloud', { method: 'POST', body: JSON.stringify(body) }),
+  launchEnterprise: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/enterprise', { method: 'POST', body: JSON.stringify(body) }),
+  launchAuthPosture: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/auth-posture', { method: 'POST', body: JSON.stringify(body) }),
+  getAuthPosturePolicy: () => request<Record<string, unknown>>('/api/scans/auth-posture/policy'),
+
+  listTasks: (projectId?: string) =>
+    request<ScanTask[]>(projectId ? `/api/tasks?project_id=${encodeURIComponent(projectId)}` : '/api/tasks'),
+  getTaskLogs: (taskId: string) => request<Array<{ id: number; timestamp: string; level: string; message: string }>>(`/api/tasks/${taskId}/logs`),
+  pauseTask: (id: string) => request(`/api/tasks/${id}/pause`, { method: 'POST' }),
+  resumeTask: (id: string) => request(`/api/tasks/${id}/resume`, { method: 'POST' }),
+  cancelTask: (id: string) => request(`/api/tasks/${id}/cancel`, { method: 'POST' }),
+  globalPause: () => request('/api/tasks/global/pause', { method: 'POST' }),
+  globalResume: () => request('/api/tasks/global/resume', { method: 'POST' }),
+  emergencyStop: () => request('/api/tasks/global/emergency-stop', { method: 'POST' }),
+
+  listAssets: (params?: { project_id?: string; asset_type?: string; verification_status?: string }) => {
+    const q = new URLSearchParams()
+    if (params?.project_id) q.set('project_id', params.project_id)
+    if (params?.asset_type) q.set('asset_type', params.asset_type)
+    if (params?.verification_status) q.set('verification_status', params.verification_status)
+    const qs = q.toString()
+    return request<Asset[]>(qs ? `/api/assets?${qs}` : '/api/assets')
+  },
+  getAssetGraph: (projectId: string) =>
+    request<{
+      nodes: Array<{ id: string; label: string; type: string; verification_status: string; severity?: string }>
+      edges: Array<{ id: string; source: string; target: string; relation: string }>
+    }>(`/api/projects/${projectId}/graph`),
+  reviewAssets: (projectId: string, asset_ids: string[], action: 'approve' | 'exclude', add_to_scope = true) =>
+    request(`/api/projects/${projectId}/assets/review`, {
+      method: 'POST',
+      body: JSON.stringify({ asset_ids, action, add_to_scope }),
+    }),
+
+  listFindings: (filters: Record<string, string>) => {
+    const q = new URLSearchParams()
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v.trim()) q.set(k, v.trim())
+    })
+    const qs = q.toString()
+    return request<Finding[]>(qs ? `/api/findings?${qs}` : '/api/findings')
+  },
+  updateFinding: (id: string, body: Record<string, unknown>) =>
+    request<Finding>(`/api/findings/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+
+  checkTools: () => request<ToolsSummary>('/api/tools'),
+  checkSingleTool: (name: string) => request(`/api/tools/${name}`),
+
+  getAIConfig: () => request<AIConfigPublic>('/api/ai/config'),
+  updateAIConfig: (body: Record<string, unknown>) =>
+    request<AIConfigPublic>('/api/ai/config', { method: 'PUT', body: JSON.stringify(body) }),
+  clearAICredentials: () => request<AIConfigPublic>('/api/ai/credentials', { method: 'DELETE' }),
+  testOllama: (url = '') =>
+    request<{ connected: boolean; models: string[]; error: string | null }>(`/api/ai/test/ollama?url=${encodeURIComponent(url)}`, { method: 'POST' }),
+  testOpenRouter: () =>
+    request<{ connected: boolean; error: string | null; usage?: number; limit?: number }>('/api/ai/test/openrouter', { method: 'POST' }),
+  analyzeWithAI: (body: Record<string, unknown>) =>
+    request<{ provider: string; model: string; response: string }>('/api/ai/analyze', { method: 'POST', body: JSON.stringify(body) }),
+
+  getSettings: () => request<GlobalSettings>('/api/settings'),
+  updateSettings: (body: GlobalSettings) =>
+    request<GlobalSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  checkUpdates: (repo = '') =>
+    request<{
+      installed_version: string
+      latest_version: string
+      update_available: boolean
+      configured: boolean
+      release_notes: string
+      html_url?: string
+      error: string | null
+    }>(`/api/updater/check?repo=${encodeURIComponent(repo)}`),
+  createBackup: () => request<{ filename: string; size_bytes: number; sha256: string }>('/api/updater/backup', { method: 'POST' }),
+  listBackups: () => request<Array<{ filename: string; size_bytes: number }>>('/api/updater/backups'),
+  restoreBackup: (filename: string) =>
+    request<{ restored: string }>(`/api/updater/restore?filename=${encodeURIComponent(filename)}`, { method: 'POST' }),
+}

@@ -1,0 +1,193 @@
+"""Overview, Projects, Scope, and Assessment History API endpoints."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any, Dict
+
+from fastapi import APIRouter, HTTPException, Request
+
+from app.core.database import row_to_dict, rows_to_dicts, utcnow_iso
+from app.models.schemas import ProjectCreate, ProjectUpdate, ScopePolicy
+
+router = APIRouter(prefix="/api", tags=["projects"])
+
+
+@router.get("/overview")
+async def get_overview(request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    with c.db.connection() as conn:
+        total_projects = conn.execute("SELECT COUNT(*) AS c FROM projects").fetchone()["c"]
+        total_assets = conn.execute("SELECT COUNT(*) AS c FROM assets").fetchone()["c"]
+        ips_count = conn.execute("SELECT COUNT(*) AS c FROM assets WHERE asset_type = 'ip'").fetchone()["c"]
+        domains_count = conn.execute("SELECT COUNT(*) AS c FROM assets WHERE asset_type IN ('domain', 'subdomain')").fetchone()["c"]
+        open_ports_count = conn.execute("SELECT COUNT(*) AS c FROM assets WHERE asset_type = 'service'").fetchone()["c"]
+        web_apps_count = conn.execute("SELECT COUNT(*) AS c FROM assets WHERE asset_type = 'web_app'").fetchone()["c"]
+        total_findings = conn.execute("SELECT COUNT(*) AS c FROM findings").fetchone()["c"]
+
+        sev_rows = rows_to_dicts(conn.execute("SELECT severity, COUNT(*) AS cnt FROM findings GROUP BY severity").fetchall())
+        asset_type_rows = rows_to_dicts(conn.execute("SELECT asset_type, COUNT(*) AS cnt FROM assets GROUP BY asset_type").fetchall())
+        port_service_rows = rows_to_dicts(
+            conn.execute(
+                "SELECT COALESCE(NULLIF(service_name, ''), 'port-' || port) AS service, COUNT(*) AS cnt "
+                "FROM assets WHERE asset_type = 'service' GROUP BY service ORDER BY cnt DESC LIMIT 10"
+            ).fetchall()
+        )
+        active_tasks = rows_to_dicts(
+            conn.execute("SELECT * FROM tasks WHERE status IN ('queued','validating','running','paused') ORDER BY created_at DESC LIMIT 20").fetchall()
+        )
+        recent_runs = rows_to_dicts(
+            conn.execute(
+                "SELECT r.*, p.name AS project_name FROM assessment_runs r "
+                "JOIN projects p ON p.id = r.project_id ORDER BY r.started_at DESC LIMIT 12"
+            ).fetchall()
+        )
+
+    sev_map = {k: 0 for k in ("critical", "high", "medium", "low", "informational")}
+    for r in sev_rows:
+        sev_map[r["severity"]] = r["cnt"]
+
+    return {
+        "kpis": {
+            "total_projects": total_projects,
+            "total_assets": total_assets,
+            "ips_assessed": ips_count,
+            "domains_discovered": domains_count,
+            "open_ports": open_ports_count,
+            "web_servers": web_apps_count,
+            "total_findings": total_findings,
+            "critical_findings": sev_map["critical"],
+            "high_findings": sev_map["high"],
+            "medium_findings": sev_map["medium"],
+            "low_findings": sev_map["low"],
+            "informational_findings": sev_map["informational"],
+            "active_tasks_count": len(active_tasks),
+        },
+        "charts": {
+            "findings_by_severity": [{"name": k.title(), "value": v, "key": k} for k, v in sev_map.items()],
+            "assets_by_type": [{"name": r["asset_type"], "value": r["cnt"]} for r in asset_type_rows],
+            "open_ports_by_service": [{"name": r["service"], "value": r["cnt"]} for r in port_service_rows],
+            "assessment_history": [
+                {
+                    "date": (r["started_at"] or "")[:16].replace("T", " "),
+                    "findings": r["findings_count"],
+                    "targets": r["targets_count"],
+                    "mode": r["mode"],
+                    "project": r["project_name"],
+                }
+                for r in reversed(recent_runs)
+            ],
+        },
+        "active_tasks": active_tasks,
+        "recent_assessments": recent_runs,
+        "global_paused": c.task_engine.global_paused,
+        "emergency_stopped": c.task_engine.emergency_stopped,
+    }
+
+
+@router.get("/projects")
+async def list_projects(request: Request) -> list[Dict[str, Any]]:
+    c = request.app.state.container
+    with c.db.connection() as conn:
+        rows = rows_to_dicts(conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall())
+        for p in rows:
+            pid = p["id"]
+            p["assets_count"] = conn.execute("SELECT COUNT(*) AS c FROM assets WHERE project_id = ?", (pid,)).fetchone()["c"]
+            p["findings_count"] = conn.execute("SELECT COUNT(*) AS c FROM findings WHERE project_id = ?", (pid,)).fetchone()["c"]
+            p["unverified_count"] = conn.execute(
+                "SELECT COUNT(*) AS c FROM assets WHERE project_id = ? AND verification_status = 'unverified'", (pid,)
+            ).fetchone()["c"]
+    return rows
+
+
+@router.post("/projects")
+async def create_project(payload: ProjectCreate, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    pid = f"prj-{uuid.uuid4().hex[:10]}"
+    now = utcnow_iso()
+    with c.db.connection() as conn:
+        conn.execute(
+            "INSERT INTO projects (id, name, description, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (pid, payload.name.strip(), payload.description, payload.notes, now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO scopes (
+                project_id, authorized_ips, authorized_cidrs, authorized_domains,
+                excluded_ips, excluded_domains, permitted_categories,
+                testing_window_enabled, testing_window_start, testing_window_end,
+                rate_limit_rps, max_concurrent_targets, authorization_notes, contact_info, updated_at
+            ) VALUES (?, '[]', '[]', '[]', '[]', '[]', '[]', 0, '00:00', '23:59', 2.0, 1, '', '', ?)
+            """,
+            (pid, now),
+        )
+    try:
+        scope = c.scope_engine.update_scope(pid, payload.scope)
+    except ValueError as exc:
+        with c.db.connection() as conn:
+            conn.execute("DELETE FROM projects WHERE id = ?", (pid,))
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    c.db.log_activity("project_created", f"Created project '{payload.name}'", project_id=pid)
+    return {"id": pid, "name": payload.name.strip(), "description": payload.description, "notes": payload.notes, "scope": scope.model_dump()}
+
+
+@router.get("/projects/{project_id}")
+async def get_project(project_id: str, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    with c.db.connection() as conn:
+        proj = row_to_dict(conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone())
+        if not proj:
+            raise HTTPException(status_code=404, detail="Project not found")
+        runs = rows_to_dicts(conn.execute("SELECT * FROM assessment_runs WHERE project_id = ? ORDER BY started_at DESC", (project_id,)).fetchall())
+        activity = rows_to_dicts(conn.execute("SELECT * FROM activity_logs WHERE project_id = ? ORDER BY id DESC LIMIT 50", (project_id,)).fetchall())
+    proj["scope"] = c.scope_engine.get_scope(project_id).model_dump()
+    proj["runs"] = runs
+    proj["activity"] = activity
+    return proj
+
+
+@router.patch("/projects/{project_id}")
+async def update_project(project_id: str, payload: ProjectUpdate, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    with c.db.connection() as conn:
+        proj = row_to_dict(conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone())
+        if not proj:
+            raise HTTPException(status_code=404, detail="Project not found")
+        name = payload.name.strip() if payload.name is not None else proj["name"]
+        desc = payload.description if payload.description is not None else proj["description"]
+        notes = payload.notes if payload.notes is not None else proj["notes"]
+        conn.execute(
+            "UPDATE projects SET name = ?, description = ?, notes = ?, updated_at = ? WHERE id = ?",
+            (name, desc, notes, utcnow_iso(), project_id),
+        )
+    return await get_project(project_id, request)
+
+
+@router.delete("/projects/{project_id}")
+async def delete_project(project_id: str, request: Request) -> Dict[str, str]:
+    c = request.app.state.container
+    with c.db.connection() as conn:
+        cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Project not found")
+    return {"status": "deleted", "id": project_id}
+
+
+@router.get("/projects/{project_id}/scope")
+async def get_project_scope(project_id: str, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        return c.scope_engine.get_scope(project_id).model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.put("/projects/{project_id}/scope")
+async def update_project_scope(project_id: str, policy: ScopePolicy, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        return c.scope_engine.update_scope(project_id, policy).model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

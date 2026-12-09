@@ -1,0 +1,53 @@
+# Python / Virtualenv
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend build artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Secrets, credentials, environment files
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+secrets.json
+credentials.json
+*_api_key*
+
+# AegisScope runtime data, databases, scan outputs, reports, logs, backups
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+reports_out/
+backups/
+
+# Private target lists and customer assessment inputs
+targets*.txt
+scope*.json
+customer_*
+engagement_*
+*.nmap
+*.gnmap
+*.xml
+!frontend/public/*.xml
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

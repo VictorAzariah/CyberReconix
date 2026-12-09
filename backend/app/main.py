@@ -1,0 +1,86 @@
+"""FastAPI entry point for AegisScope (strictly bound to 127.0.0.1 by default)."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api import assets, findings, projects, scans
+from app.api.tools_reports_ai_settings import ai_router, reports_router, settings_router, tools_router
+from app.config import APP_NAME, APP_TAGLINE, APP_VERSION, FRONTEND_DIST_DIR, get_os_info
+from app.container import AppContainer
+
+
+def create_app(container: Optional[AppContainer] = None) -> FastAPI:
+    app_container = container or AppContainer()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.container = app_container
+        yield
+        await app_container.task_engine.emergency_stop()
+
+    app = FastAPI(
+        title=APP_NAME,
+        description=APP_TAGLINE,
+        version=APP_VERSION,
+        lifespan=lifespan,
+    )
+    app.state.container = app_container
+
+    # Allow local Vite dev server during local development only
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8742", "http://localhost:8742"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/api/health")
+    async def health() -> dict:
+        return {
+            "status": "ok",
+            "app": APP_NAME,
+            "version": APP_VERSION,
+            "tagline": APP_TAGLINE,
+            "os": get_os_info(),
+        }
+
+    app.include_router(projects.router)
+    app.include_router(scans.router)
+    app.include_router(assets.router)
+    app.include_router(findings.router)
+    app.include_router(tools_router)
+    app.include_router(reports_router)
+    app.include_router(ai_router)
+    app.include_router(settings_router)
+
+    # Serve compiled React frontend if available
+    if FRONTEND_DIST_DIR.is_dir():
+        assets_dir = FRONTEND_DIST_DIR / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str, request: Request):
+            if full_path.startswith("api/"):
+                return JSONResponse(status_code=404, content={"detail": "Not found"})
+            candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+            if full_path and FRONTEND_DIST_DIR.resolve() in candidate.parents and candidate.is_file():
+                return FileResponse(str(candidate))
+            index_file = FRONTEND_DIST_DIR / "index.html"
+            if index_file.is_file():
+                return FileResponse(str(index_file))
+            return JSONResponse(status_code=404, content={"detail": "Frontend build not found."})
+
+    return app
+
+
+app = create_app()

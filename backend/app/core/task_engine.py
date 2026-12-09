@@ -1,0 +1,449 @@
+"""Async bounded task execution engine with pause, cancel, emergency stop, and SSE streaming."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Set
+
+import psutil
+
+from app.config import LOGS_DIR, ensure_data_directories
+from app.core.database import Database, row_to_dict, rows_to_dicts, utcnow_iso
+from app.core.rate_limiter import HostRateGovernor
+from app.core.security import redact_secrets
+
+
+@dataclass
+class TaskContext:
+    task_id: str
+    project_id: str
+    target: str
+    engine: "TaskEngine"
+    pause_event: asyncio.Event = field(default_factory=asyncio.Event)
+    cancelled: bool = False
+
+    def __post_init__(self) -> None:
+        self.pause_event.set()
+
+    async def checkpoint(self) -> None:
+        """Honor pause and cancellation checkpoints cooperatively."""
+        if self.cancelled or self.engine.emergency_stopped:
+            raise asyncio.CancelledError("Task cancelled or emergency stopped.")
+        while not self.pause_event.is_set() or self.engine.global_paused:
+            if self.cancelled or self.engine.emergency_stopped:
+                raise asyncio.CancelledError("Task cancelled while paused.")
+            await asyncio.sleep(0.2)
+
+    def log(self, message: str, level: str = "INFO") -> None:
+        self.engine.append_log(self.task_id, message, level=level)
+
+    def update(self, **fields: Any) -> None:
+        self.engine.update_task_fields(self.task_id, **fields)
+
+    def register_process(self, proc: asyncio.subprocess.Process) -> None:
+        self.engine.register_process(self.task_id, proc)
+
+    def unregister_process(self, proc: asyncio.subprocess.Process) -> None:
+        self.engine.unregister_process(self.task_id, proc)
+
+
+TaskRunnerFn = Callable[[TaskContext], Awaitable[Dict[str, Any]]]
+
+
+class TaskEngine:
+    """Manages bounded scan jobs, live progress, process trees, pause/resume, and emergency stop."""
+
+    def __init__(self, db: Database, rate_governor: HostRateGovernor, max_concurrent_tasks: int = 3, logs_dir: Optional[Path] = None) -> None:
+        self.db = db
+        self.rate_governor = rate_governor
+        self.max_concurrent_tasks = max(1, int(max_concurrent_tasks))
+        self.logs_dir = logs_dir or (db.db_path.parent / "task_logs")
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+        self._semaphore = asyncio.Semaphore(self.max_concurrent_tasks)
+        self._contexts: Dict[str, TaskContext] = {}
+        self._asyncio_tasks: Dict[str, asyncio.Task[Any]] = {}
+        self._processes: Dict[str, List[asyncio.subprocess.Process]] = {}
+        self._subscribers: Set[asyncio.Queue[Dict[str, Any]]] = set()
+        self.global_paused: bool = False
+        self.emergency_stopped: bool = False
+
+    def set_max_concurrency(self, limit: int) -> None:
+        self.max_concurrent_tasks = max(1, int(limit))
+        self._semaphore = asyncio.Semaphore(self.max_concurrent_tasks)
+
+    def create_task_record(
+        self,
+        *,
+        project_id: str,
+        mode: str,
+        target: str,
+        tool: str,
+        operation: str,
+        status: str = "queued",
+        parent_task_id: Optional[str] = None,
+        scan_config: Optional[Dict[str, Any]] = None,
+        phase: str = "queued",
+    ) -> str:
+        task_id = f"task-{uuid.uuid4().hex[:12]}"
+        now = utcnow_iso()
+        log_path = str((self.logs_dir / f"{task_id}.log").resolve())
+        with self.db.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO tasks (
+                    id, project_id, parent_task_id, mode, phase, target, tool, operation,
+                    status, progress, progress_indeterminate, scan_config_json, log_file_path, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)
+                """,
+                (
+                    task_id,
+                    project_id,
+                    parent_task_id,
+                    mode,
+                    phase,
+                    target,
+                    tool,
+                    operation,
+                    status,
+                    json.dumps(scan_config or {}),
+                    log_path,
+                    now,
+                ),
+            )
+        self._emit({"type": "task_created", "task_id": task_id, "project_id": project_id, "status": status})
+        return task_id
+
+    def submit_task(
+        self,
+        *,
+        project_id: str,
+        mode: str,
+        target: str,
+        tool: str,
+        operation: str,
+        runner: TaskRunnerFn,
+        parent_task_id: Optional[str] = None,
+        scan_config: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        self.emergency_stopped = False
+        task_id = self.create_task_record(
+            project_id=project_id,
+            mode=mode,
+            target=target,
+            tool=tool,
+            operation=operation,
+            status="queued",
+            parent_task_id=parent_task_id,
+            scan_config=scan_config,
+        )
+        ctx = TaskContext(task_id=task_id, project_id=project_id, target=target, engine=self)
+        self._contexts[task_id] = ctx
+
+        async def _run_wrapper() -> None:
+            try:
+                async with self._semaphore:
+                    await ctx.checkpoint()
+                    self.update_task_fields(
+                        task_id,
+                        status="validating",
+                        phase="validating_scope",
+                        started_at=utcnow_iso(),
+                    )
+                    ctx.log(f"Starting {operation} on target={target} using {tool}")
+                    result = await runner(ctx)
+                    self.update_task_fields(
+                        task_id,
+                        status="completed",
+                        phase="completed",
+                        exit_code=0,
+                        results_json=json.dumps(result or {}),
+                        finished_at=utcnow_iso(),
+                    )
+                    ctx.log(f"Task {task_id} completed successfully.")
+            except asyncio.CancelledError:
+                await self._terminate_task_processes(task_id)
+                self.update_task_fields(
+                    task_id,
+                    status="cancelled",
+                    phase="cancelled",
+                    exit_code=-1,
+                    finished_at=utcnow_iso(),
+                    error_message="Task cancelled by user or emergency stop.",
+                )
+                self.append_log(task_id, "Task cancelled and child processes terminated.", level="WARN")
+            except Exception as exc:
+                await self._terminate_task_processes(task_id)
+                err_text = redact_secrets(str(exc))
+                self.update_task_fields(
+                    task_id,
+                    status="failed",
+                    phase="failed",
+                    exit_code=1,
+                    error_message=err_text,
+                    finished_at=utcnow_iso(),
+                )
+                self.append_log(task_id, f"Task failed: {err_text}", level="ERROR")
+            finally:
+                self._contexts.pop(task_id, None)
+                self._asyncio_tasks.pop(task_id, None)
+                self._processes.pop(task_id, None)
+
+        atask = asyncio.create_task(_run_wrapper(), name=f"aegis-{task_id}")
+        self._asyncio_tasks[task_id] = atask
+        return task_id
+
+    def update_task_fields(self, task_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        allowed_cols = {
+            "phase",
+            "status",
+            "progress",
+            "progress_indeterminate",
+            "current_rate",
+            "ports_discovered",
+            "urls_discovered",
+            "findings_discovered",
+            "executed_command",
+            "working_directory",
+            "tool_version",
+            "exit_code",
+            "results_json",
+            "stdout_tail",
+            "stderr_tail",
+            "error_message",
+            "started_at",
+            "finished_at",
+        }
+        updates = {k: v for k, v in fields.items() if k in allowed_cols}
+        if not updates:
+            return
+        for k in ("executed_command", "stdout_tail", "stderr_tail", "error_message"):
+            if k in updates and isinstance(updates[k], str):
+                updates[k] = redact_secrets(updates[k])
+
+        assignments = ", ".join(f"{col} = ?" for col in updates.keys())
+        params = list(updates.values()) + [task_id]
+        with self.db.connection() as conn:
+            conn.execute(f"UPDATE tasks SET {assignments} WHERE id = ?", params)
+        self._emit({"type": "task_updated", "task_id": task_id, "updates": updates})
+
+    def append_log(self, task_id: str, message: str, level: str = "INFO") -> None:
+        clean_msg = redact_secrets(message.rstrip())
+        if not clean_msg:
+            return
+        now = utcnow_iso()
+        with self.db.connection() as conn:
+            conn.execute(
+                "INSERT INTO task_logs (task_id, timestamp, level, message) VALUES (?, ?, ?, ?)",
+                (task_id, now, level, clean_msg),
+            )
+            row = conn.execute("SELECT log_file_path, stdout_tail FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row:
+                tail_lines = (row["stdout_tail"] or "").splitlines()[-39:]
+                tail_lines.append(f"[{now}] [{level}] {clean_msg}")
+                conn.execute("UPDATE tasks SET stdout_tail = ? WHERE id = ?", ("\n".join(tail_lines), task_id))
+                log_file = row["log_file_path"]
+                if log_file:
+                    try:
+                        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+                        with open(log_file, "a", encoding="utf-8") as fh:
+                            fh.write(f"[{now}] [{level}] {clean_msg}\n")
+                    except OSError:
+                        pass
+        self._emit({"type": "task_log", "task_id": task_id, "level": level, "message": clean_msg, "timestamp": now})
+
+    def register_process(self, task_id: str, proc: asyncio.subprocess.Process) -> None:
+        self._processes.setdefault(task_id, []).append(proc)
+
+    def unregister_process(self, task_id: str, proc: asyncio.subprocess.Process) -> None:
+        procs = self._processes.get(task_id, [])
+        if proc in procs:
+            procs.remove(proc)
+
+    async def _terminate_task_processes(self, task_id: str) -> None:
+        procs = list(self._processes.get(task_id, []))
+        for proc in procs:
+            await terminate_process_tree(proc)
+
+    def pause_task(self, task_id: str) -> bool:
+        ctx = self._contexts.get(task_id)
+        if not ctx:
+            return False
+        ctx.pause_event.clear()
+        self.update_task_fields(task_id, status="paused", phase="paused")
+        self.append_log(task_id, "Task paused by user.", level="WARN")
+        return True
+
+    def resume_task(self, task_id: str) -> bool:
+        ctx = self._contexts.get(task_id)
+        if not ctx:
+            return False
+        ctx.pause_event.set()
+        self.update_task_fields(task_id, status="running", phase="resumed")
+        self.append_log(task_id, "Task resumed by user.")
+        return True
+
+    async def cancel_task(self, task_id: str) -> bool:
+        ctx = self._contexts.get(task_id)
+        if ctx:
+            ctx.cancelled = True
+            ctx.pause_event.set()
+        await self._terminate_task_processes(task_id)
+        atask = self._asyncio_tasks.get(task_id)
+        if atask and not atask.done():
+            atask.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(atask), timeout=2.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
+            return True
+
+        # Handle queued/waiting tasks not yet actively tracked in _asyncio_tasks
+        with self.db.connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE tasks
+                SET status = 'cancelled', phase = 'cancelled', finished_at = COALESCE(finished_at, ?)
+                WHERE id = ? AND status IN ('queued', 'validating', 'running', 'paused', 'waiting_for_approval')
+                """,
+                (utcnow_iso(), task_id),
+            )
+            return cur.rowcount > 0
+
+    def global_pause(self) -> int:
+        self.global_paused = True
+        count = 0
+        for tid, ctx in list(self._contexts.items()):
+            ctx.pause_event.clear()
+            self.update_task_fields(tid, status="paused", phase="paused_global")
+            self.append_log(tid, "Global pause activated.", level="WARN")
+            count += 1
+        self.db.log_activity("global_pause", f"Global pause applied to {count} active task(s).")
+        self._emit({"type": "global_state", "global_paused": True, "emergency_stopped": self.emergency_stopped})
+        return count
+
+    def global_resume(self) -> int:
+        self.global_paused = False
+        self.emergency_stopped = False
+        count = 0
+        for tid, ctx in list(self._contexts.items()):
+            ctx.pause_event.set()
+            self.update_task_fields(tid, status="running", phase="resumed")
+            self.append_log(tid, "Global pause cleared; task resumed.")
+            count += 1
+        self.db.log_activity("global_resume", f"Global resume applied to {count} task(s).")
+        self._emit({"type": "global_state", "global_paused": False, "emergency_stopped": False})
+        return count
+
+    async def emergency_stop(self) -> int:
+        """Immediately halt and terminate all active/queued tasks and their process trees."""
+        self.emergency_stopped = True
+        self.global_paused = False
+        task_ids = list(set(list(self._contexts.keys()) + list(self._asyncio_tasks.keys())))
+        for tid in task_ids:
+            await self.cancel_task(tid)
+
+        now = utcnow_iso()
+        with self.db.connection() as conn:
+            conn.execute(
+                """
+                UPDATE tasks
+                SET status = 'cancelled',
+                    phase = 'emergency_stopped',
+                    finished_at = COALESCE(finished_at, ?),
+                    error_message = 'Stopped by global emergency stop.'
+                WHERE status IN ('queued', 'validating', 'running', 'paused')
+                """,
+                (now,),
+            )
+        self.db.log_activity("emergency_stop", f"Emergency stop triggered across {len(task_ids)} active task(s).")
+        self._emit({"type": "emergency_stop", "stopped_count": len(task_ids)})
+        return len(task_ids)
+
+    def get_task(self, task_id: str) -> Optional[Dict[str, Any]]:
+        with self.db.connection() as conn:
+            row = row_to_dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
+        return row
+
+    def list_tasks(self, project_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        with self.db.connection() as conn:
+            if project_id:
+                rows = conn.execute(
+                    "SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (project_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return rows_to_dicts(rows)
+
+    def get_task_logs(self, task_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM task_logs WHERE task_id = ? ORDER BY id DESC LIMIT ?",
+                (task_id, limit),
+            ).fetchall()
+        return list(reversed(rows_to_dicts(rows)))
+
+    def _emit(self, payload: Dict[str, Any]) -> None:
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass
+
+    async def subscribe(self) -> AsyncIterator[Dict[str, Any]]:
+        queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=250)
+        self._subscribers.add(queue)
+        try:
+            yield {
+                "type": "snapshot",
+                "global_paused": self.global_paused,
+                "emergency_stopped": self.emergency_stopped,
+                "observed_rps": self.rate_governor.current_observed_rps(),
+            }
+            while True:
+                event = await queue.get()
+                yield event
+        finally:
+            self._subscribers.discard(queue)
+
+
+async def terminate_process_tree(proc: asyncio.subprocess.Process, grace_seconds: float = 2.0) -> None:
+    """Gracefully terminate a subprocess and all descendant processes, then kill if lingering."""
+    if proc.returncode is not None:
+        return
+    try:
+        parent = psutil.Process(proc.pid)
+        children = parent.children(recursive=True)
+        for child in children:
+            try:
+                child.terminate()
+            except psutil.Error:
+                pass
+        try:
+            parent.terminate()
+        except psutil.Error:
+            pass
+
+        _, alive = psutil.wait_procs(children + [parent], timeout=grace_seconds)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+    except psutil.NoSuchProcess:
+        pass
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
