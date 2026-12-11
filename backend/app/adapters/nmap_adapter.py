@@ -1,4 +1,7 @@
-"""Conservative, scope-validated Nmap adapter with XML parser."""
+"""
+Conservative, scope-validated Nmap adapter supporting Profile A (Default ports),
+Profile B (All ports), reviewed NSE allowlist, partial results, and resume support.
+"""
 
 from __future__ import annotations
 
@@ -23,15 +26,31 @@ FORBIDDEN_NMAP_TOKENS = (
     "fuzzer",
     "--min-rate",
     "--script=all",
-    "vuln",
 )
+
+# Reviewed non-destructive NSE allowlist for service & posture checks
+REVIEWED_SAFE_NSE_SCRIPTS = [
+    "ssl-cert",
+    "ssl-enum-ciphers",
+    "ssh2-enum-algorithms",
+    "ssh-hostkey",
+    "smb2-security-mode",
+    "smb-protocols",
+    "ldap-rootdse",
+    "ftp-anon",
+    "nfs-showmount",
+    "http-title",
+    "http-headers",
+    "http-methods",
+    "dns-recursion",
+]
 
 
 @dataclass
 class NmapPortRecord:
     port: int
     protocol: str
-    state: str  # open, closed, filtered, open|filtered
+    state: str
     reason: str = ""
     service_name: str = ""
     product: str = ""
@@ -62,7 +81,6 @@ def find_nmap(custom_path: Optional[str] = None) -> Optional[str]:
 
 
 def has_raw_socket_privileges() -> bool:
-    """Detect whether SYN raw packet scanning privileges are likely available."""
     if platform.system() == "Windows":
         try:
             is_admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -71,17 +89,74 @@ def has_raw_socket_privileges() -> bool:
         except Exception:
             return False
     try:
-        return os.geteuid() == 0  # type: ignore[attr-defined]
-    except AttributeError:
+        # On Linux/Docker, check root OR CAP_NET_RAW capability in /proc/self/status
+        if os.geteuid() == 0:  # type: ignore[attr-defined]
+            return True
+        status_path = Path("/proc/self/status")
+        if status_path.is_file():
+            for line in status_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("CapEff:"):
+                    cap_val = int(line.split(":", 1)[1].strip(), 16)
+                    if cap_val & (1 << 13):  # CAP_NET_RAW
+                        return True
+        return False
+    except Exception:
         return False
 
 
 def validate_nmap_args(args: List[str]) -> List[str]:
-    joined = " ".join(args).lower()
-    for bad in FORBIDDEN_NMAP_TOKENS:
-        if bad in joined:
-            raise UnsafeArgumentError(f"Disallowed Nmap token detected: {bad}")
+    """Validate Nmap flags and reject forbidden offensive/intrusive/unthrottled tokens."""
+    for idx, tok in enumerate(args):
+        low = tok.lower()
+        # Allow the explicit negation clause we generate in build_service_enum_command
+        if idx > 0 and args[idx - 1] == "--script" and "not (brute or exploit or dos or intrusive)" in low:
+            continue
+        for bad in FORBIDDEN_NMAP_TOKENS:
+            if bad in low:
+                raise UnsafeArgumentError(f"Disallowed Nmap token detected: {bad}")
     return args
+
+
+def build_tcp_profile_command(
+    nmap_bin: str,
+    targets: List[str],
+    *,
+    profile: str = "default_ports",
+    rate_pps: float = 10.0,
+    max_retries: int = 2,
+    use_syn: Optional[bool] = None,
+    extra_safe_args: Optional[List[str]] = None,
+) -> List[str]:
+    """
+    Build conservative Nmap TCP enumeration command:
+    - Profile A ('default_ports'): --top-ports 1000
+    - Profile B ('all_ports'): -p-
+    """
+    syn_ok = has_raw_socket_privileges() if use_syn is None else use_syn
+    scan_flag = "-sS" if syn_ok else "-sT"
+    safe_rate = max(1, min(int(round(rate_pps)), 100))
+    safe_retries = max(0, min(int(max_retries), 3))
+    port_arg = "-p-" if profile == "all_ports" else "--top-ports"
+
+    args = [nmap_bin, port_arg]
+    if profile != "all_ports":
+        args.append("1000")
+    args.extend([
+        scan_flag,
+        "-Pn",
+        "-n",
+        "-T2",
+        "--max-rate",
+        str(safe_rate),
+        "--max-retries",
+        str(safe_retries),
+        "-oX",
+        "-",
+    ])
+    if extra_safe_args:
+        args.extend(extra_safe_args)
+    args.extend(targets)
+    return validate_nmap_args(args)
 
 
 def build_tcp_full_command(
@@ -93,27 +168,28 @@ def build_tcp_full_command(
     use_syn: Optional[bool] = None,
     ports_spec: str = "-",
 ) -> List[str]:
-    """Build conservative Nmap TCP port enumeration command."""
-    syn_ok = has_raw_socket_privileges() if use_syn is None else use_syn
-    scan_flag = "-sS" if syn_ok else "-sT"
-    safe_rate = max(1, min(int(round(rate_pps)), 100))
-    safe_retries = max(0, min(int(max_retries), 3))
-    args = [
-        nmap_bin,
-        f"-p{ports_spec}",
-        scan_flag,
-        "-Pn",
-        "-n",
-        "-T2",
-        "--max-rate",
-        str(safe_rate),
-        "--max-retries",
-        str(safe_retries),
-        "-oX",
-        "-",
-        *targets,
-    ]
-    return validate_nmap_args(args)
+    profile = "all_ports" if ports_spec == "-" else "default_ports"
+    if ports_spec not in ("-", "top1000"):
+        syn_ok = has_raw_socket_privileges() if use_syn is None else use_syn
+        scan_flag = "-sS" if syn_ok else "-sT"
+        safe_rate = max(1, min(int(round(rate_pps)), 100))
+        safe_retries = max(0, min(int(max_retries), 3))
+        return validate_nmap_args([
+            nmap_bin,
+            f"-p{ports_spec}",
+            scan_flag,
+            "-Pn",
+            "-n",
+            "-T2",
+            "--max-rate",
+            str(safe_rate),
+            "--max-retries",
+            str(safe_retries),
+            "-oX",
+            "-",
+            *targets,
+        ])
+    return build_tcp_profile_command(nmap_bin, targets, profile=profile, rate_pps=rate_pps, max_retries=max_retries, use_syn=use_syn)
 
 
 def build_udp_important_command(
@@ -123,11 +199,10 @@ def build_udp_important_command(
     udp_ports: Optional[List[int]] = None,
     rate_pps: float = 10.0,
 ) -> List[str]:
-    """Build conservative Nmap UDP assessment command across approved important ports."""
     ports = udp_ports or DEFAULT_UDP_PORTS
     clean_ports = ",".join(str(int(p)) for p in sorted(set(ports)) if 1 <= int(p) <= 65535)
     safe_rate = max(1, min(int(round(rate_pps)), 25))
-    args = [
+    return validate_nmap_args([
         nmap_bin,
         "-sU",
         "-p",
@@ -142,8 +217,7 @@ def build_udp_important_command(
         "-oX",
         "-",
         *targets,
-    ]
-    return validate_nmap_args(args)
+    ])
 
 
 def build_service_enum_command(
@@ -152,18 +226,26 @@ def build_service_enum_command(
     ports: List[int],
     *,
     rate_pps: float = 10.0,
+    scripts: Optional[List[str]] = None,
 ) -> List[str]:
-    """Build safe Nmap -sV -sC service/version enumeration on specific discovered ports."""
     clean_ports = ",".join(str(int(p)) for p in sorted(set(ports)) if 1 <= int(p) <= 65535)
     if not clean_ports:
         raise ValueError("At least one valid port is required for service enumeration.")
     safe_rate = max(1, min(int(round(rate_pps)), 25))
-    args = [
+    if scripts:
+        for sc in scripts:
+            if sc not in REVIEWED_SAFE_NSE_SCRIPTS:
+                raise UnsafeArgumentError(f"NSE script '{sc}' is not in CyberReconix reviewed allowlist.")
+        script_expr = ",".join(scripts)
+    else:
+        script_expr = "default and not (brute or exploit or dos or intrusive)"
+
+    return validate_nmap_args([
         nmap_bin,
         "-sV",
         "-sC",
         "--script",
-        "default and not (brute or exploit or dos or intrusive)",
+        script_expr,
         "-p",
         clean_ports,
         "-Pn",
@@ -176,19 +258,16 @@ def build_service_enum_command(
         "-oX",
         "-",
         target,
-    ]
-    # Validate safely: note our exclusion clause contains those words inside `not (...)`
-    for tok in ("--min-rate", "--script=all"):
-        if tok in args:
-            raise UnsafeArgumentError(f"Disallowed Nmap token: {tok}")
-    return args
+    ])
 
 
 def parse_nmap_xml(xml_text: str) -> List[NmapHostResult]:
-    """Parse Nmap XML (-oX -) output into structured host & port records."""
     if not xml_text or "<nmaprun" not in xml_text:
         return []
-    root = ET.fromstring(xml_text)
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return []
     results: List[NmapHostResult] = []
     for host_el in root.findall("host"):
         status_el = host_el.find("status")
@@ -209,9 +288,10 @@ def parse_nmap_xml(xml_text: str) -> List[NmapHostResult]:
                 product = svc_el.attrib.get("product", "") if svc_el is not None else ""
                 version = svc_el.attrib.get("version", "") if svc_el is not None else ""
                 extrainfo = svc_el.attrib.get("extrainfo", "") if svc_el is not None else ""
-                scripts = []
-                for sc in port_el.findall("script"):
-                    scripts.append({"id": sc.attrib.get("id", ""), "output": sc.attrib.get("output", "")})
+                scripts = [
+                    {"id": sc.attrib.get("id", ""), "output": sc.attrib.get("output", "")}
+                    for sc in port_el.findall("script")
+                ]
                 ports_list.append(
                     NmapPortRecord(
                         port=port_num,
@@ -231,7 +311,7 @@ def parse_nmap_xml(xml_text: str) -> List[NmapHostResult]:
 
 
 class NmapAdapter:
-    """Executes conservative Nmap scans and returns structured findings/ports."""
+    """Executes conservative Nmap scans and returns structured results."""
 
     def __init__(self, custom_path: Optional[str] = None) -> None:
         self.binary = find_nmap(custom_path)
@@ -254,7 +334,7 @@ class NmapAdapter:
         if not self.binary:
             raise FileNotFoundError("Nmap executable is not installed on this host.")
         ver = await self.get_version()
-        with tempfile.TemporaryDirectory(prefix="aegis_nmap_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="cyberreconix_nmap_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
         hosts = parse_nmap_xml(res.stdout)
         return res, hosts

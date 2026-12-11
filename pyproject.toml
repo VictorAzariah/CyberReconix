@@ -1,8 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name = "aegisscope"
+name = "cyberreconix"
 version = "1.0.0"
-description = "AegisScope — Automated Attack Surface Discovery & Security Assessment Platform"
+description = "CyberReconix — Self-Hosted Automated Attack Surface Discovery & Security Assessment Platform"
+readme = "README.md"
 requires-python = ">=3.11"
+license = { text = "MIT" }
+dynamic = ["dependencies", "optional-dependencies"]
+
+[project.scripts]
+cyberreconix = "cyberreconix.__main__:entrypoint"
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]

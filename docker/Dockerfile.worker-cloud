@@ -1,0 +1,39 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app:/app/backend:/app/backend/vendor/pathplunderer:/app/backend/vendor/endpointgalaxy \
+    CYBERRECONIX_DOCKER=1 \
+    CYBERRECONIX_DATA_DIR=/data
+
+WORKDIR /app
+
+# Cloud & container worker includes Trivy from Aqua Security's official GitHub release with pinned SHA-256 verification
+ARG TRIVY_VERSION=0.77.0
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    tar \
+    && arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+         amd64) trivy_arch="Linux-64bit" ;; \
+         arm64) trivy_arch="Linux-ARM64" ;; \
+         *) echo "Unsupported arch: $arch" && exit 1 ;; \
+       esac \
+    && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_${trivy_arch}.tar.gz" -o "/tmp/trivy_${TRIVY_VERSION}_${trivy_arch}.tar.gz" \
+    && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_checksums.txt" -o /tmp/checksums.txt \
+    && (cd /tmp && grep "trivy_${TRIVY_VERSION}_${trivy_arch}.tar.gz$" /tmp/checksums.txt > /tmp/target.sha256 && sha256sum -c /tmp/target.sha256) \
+    && tar -xzf "/tmp/trivy_${TRIVY_VERSION}_${trivy_arch}.tar.gz" -C /usr/local/bin trivy \
+    && rm -f "/tmp/trivy_${TRIVY_VERSION}_${trivy_arch}.tar.gz" /tmp/checksums.txt /tmp/target.sha256 \
+    && trivy --version \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY backend /app/backend
+COPY cyberreconix /app/cyberreconix
+COPY wordlists /app/wordlists
+COPY cyberreconix.py pyproject.toml /app/
+
+CMD ["celery", "-A", "app.core.celery_app", "worker", "-Q", "cloud", "--concurrency=1", "--loglevel=info"]

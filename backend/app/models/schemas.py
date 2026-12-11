@@ -1,4 +1,4 @@
-"""Pydantic schemas for AegisScope API and internal services."""
+"""Pydantic schemas for CyberReconix API, scan profiles, checklists, AI, and evidence."""
 
 from __future__ import annotations
 
@@ -7,7 +7,15 @@ from pydantic import BaseModel, Field
 
 
 SeverityLevel = Literal["critical", "high", "medium", "low", "informational"]
-FindingStatus = Literal["open", "confirmed", "false_positive", "accepted_risk", "remediated"]
+FindingStatus = Literal[
+    "new",
+    "open",
+    "confirmed",
+    "needs_verification",
+    "false_positive",
+    "accepted_risk",
+    "remediated",
+]
 TaskStatus = Literal[
     "queued",
     "validating",
@@ -37,6 +45,8 @@ class ScopePolicy(BaseModel):
             "cloud_passive",
             "container_scan",
             "auth_posture",
+            "network_audit",
+            "dns_tls_audit",
         ]
     )
     testing_window_enabled: bool = False
@@ -80,15 +90,18 @@ class Mode1ScanRequest(BaseModel):
     project_id: str
     raw_ips: str
     confirm_ignore_invalid: bool = False
+    nmap_profile: Literal["default_ports", "all_ports"] = "default_ports"
     rate_pps: float = Field(default=10.0, ge=0.5, le=100.0)
     acknowledge_elevated_rate: bool = False
     run_udp: bool = True
     udp_ports: List[int] = Field(default_factory=lambda: [53, 67, 68, 69, 123, 137, 138, 161, 162, 500, 1900, 5353])
     run_service_enum: bool = True
+    run_network_audit: bool = True
     run_web_discovery: bool = True
     run_dir_discovery: bool = True
     run_nuclei: bool = True
     custom_wordlist: Optional[str] = None
+    custom_nmap_flags: List[str] = Field(default_factory=list)
 
 
 class Mode2ScanRequest(BaseModel):
@@ -96,6 +109,7 @@ class Mode2ScanRequest(BaseModel):
     raw_records: str
     confirm_ignore_invalid: bool = False
     run_service_enum: bool = True
+    run_network_audit: bool = True
     run_web_discovery: bool = True
     run_dir_discovery: bool = True
     run_nuclei: bool = True
@@ -110,8 +124,31 @@ class Mode3ScanRequest(BaseModel):
     run_dir_discovery: bool = True
     run_nuclei: bool = True
     run_auth_posture: bool = True
+    run_dns_tls_audit: bool = True
+    run_zap_baseline: bool = False
+    burp_proxy_url: str = ""
     dir_tool_preference: Literal["auto", "builtin", "pathplunderer", "gobuster", "feroxbuster"] = "auto"
     custom_wordlist: Optional[str] = None
+
+
+class NetworkAuditRequest(BaseModel):
+    project_id: str
+    targets: List[str]
+    ports: List[int] = Field(default_factory=lambda: [21, 22, 25, 53, 80, 111, 139, 161, 389, 443, 445, 636, 2049, 8080, 8443])
+    explicit_snmp_communities: List[str] = Field(default_factory=list)
+    checks: List[str] = Field(default_factory=lambda: ["ssh", "smb", "ldap", "snmp", "ftp", "nfs", "http_methods", "tls", "dns"])
+
+
+class BruteForceModuleRequest(BaseModel):
+    project_id: str
+    target_url: str
+    operation: Literal["directory_discovery", "subdomain_wordlist", "xmlrpc_posture", "auth_posture"] = "directory_discovery"
+    tool_preference: Literal["auto", "pathplunderer", "gobuster", "feroxbuster", "builtin"] = "auto"
+    wordlist_name: str = "common.txt"
+    custom_wordlist: Optional[str] = None
+    rate_limit_rps: float = Field(default=2.0, ge=0.2, le=20.0)
+    concurrency: int = Field(default=2, ge=1, le=8)
+    explicit_approval: bool = False
 
 
 class SubdomainScanRequest(BaseModel):
@@ -119,6 +156,7 @@ class SubdomainScanRequest(BaseModel):
     domain: str
     use_passive_ct: bool = True
     use_dns_records: bool = True
+    use_endpoint_galaxy: bool = True
     active_wordlist_scan: bool = False
     approval_confirmed: bool = False
     custom_wordlist: Optional[str] = None
@@ -133,13 +171,18 @@ class CloudScanRequest(BaseModel):
     trivy_target_type: Literal["fs", "image", "config"] = "fs"
 
 
-class EnterpriseReconRequest(BaseModel):
+class RedTeamReconRequest(BaseModel):
     project_id: str
     primary_domain: str
     company_name: str = ""
     additional_domains: List[str] = Field(default_factory=list)
     company_ip_ranges: List[str] = Field(default_factory=list)
     cloud_scope_notes: str = ""
+    use_endpoint_galaxy: bool = True
+    use_breach_metadata_check: bool = False
+    approve_active_recon: bool = False
+    run_network_audit: bool = False
+    run_web_assessment: bool = False
 
 
 class AuthPostureRequest(BaseModel):
@@ -162,14 +205,31 @@ class AssetApprovalRequest(BaseModel):
     add_to_scope: bool = True
 
 
+class ScanProfileCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    description: str = ""
+    profile_type: str = "custom"
+    config: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CustomCommandPreviewRequest(BaseModel):
+    tool: Literal["nmap", "nuclei", "pathplunderer", "endpointgalaxy", "trivy", "gobuster", "feroxbuster", "httpx", "zap"]
+    project_id: Optional[str] = None
+    target: str
+    options: Dict[str, Any] = Field(default_factory=dict)
+
+
 class AIConfigUpdate(BaseModel):
-    provider: Literal["none", "openrouter", "ollama"] = "none"
+    master_ai_disabled: bool = False
+    provider: Literal["none", "openrouter", "ollama", "builtin_qwen"] = "none"
     openrouter_api_key: Optional[str] = None
     openrouter_model: str = "openai/gpt-4o-mini"
     openrouter_custom_model: str = ""
     openrouter_disclosure_accepted: bool = False
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.1"
+    builtin_qwen_model: str = "qwen3.5:2b"
+    builtin_qwen_endpoint: str = "http://127.0.0.1:11434"
 
 
 class AIAnalyzeRequest(BaseModel):
@@ -181,21 +241,26 @@ class AIAnalyzeRequest(BaseModel):
         "dedup_review",
         "executive_summary",
         "explain_error",
+        "owasp_cwe_map",
+        "chat",
     ]
     project_id: Optional[str] = None
     finding_id: Optional[str] = None
     task_id: Optional[str] = None
     raw_text: Optional[str] = None
+    question: Optional[str] = None
     confirm_external_transmission: bool = False
 
 
 class GlobalSettingsUpdate(BaseModel):
     global_rate_limit_rps: float = Field(default=5.0, ge=0.2, le=50.0)
-    max_concurrent_tasks: int = Field(default=3, ge=1, le=10)
+    max_concurrent_tasks: int = Field(default=2, ge=1, le=10)
+    max_ram_percent_threshold: float = Field(default=94.0, ge=50.0, le=98.0)
     request_timeout_sec: float = Field(default=10.0, ge=2.0, le=120.0)
     max_retries: int = Field(default=2, ge=0, le=5)
-    default_scan_profile: Literal["conservative", "balanced"] = "conservative"
+    default_scan_profile: Literal["conservative", "balanced", "lightweight"] = "conservative"
     custom_wordlist_path: str = ""
+    burp_proxy_url: str = ""
     tool_paths: Dict[str, str] = Field(default_factory=dict)
-    report_organization: str = "AegisScope Security Team"
-    github_repo: str = ""
+    report_organization: str = "CyberReconix Security Team"
+    github_repo: str = "VictorAzariah/CyberReconix"

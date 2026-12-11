@@ -1,4 +1,4 @@
-"""Dependency container wiring AegisScope core services."""
+"""Dependency container wiring CyberReconix core services."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from app.core.security import SecretVault
 from app.core.task_engine import TaskEngine
 from app.reports.generator import ReportGenerator
 from app.services.ai_service import AIService
+from app.services.docker_service import DockerService
 from app.services.enterprise_intel import AssetRepository
 from app.services.findings_service import FindingsService
 from app.services.scan_orchestrator import ScanOrchestrator
@@ -20,11 +21,18 @@ from app.services.updater import UpdaterService
 
 
 class AppContainer:
-    """Isolated application service container (supports clean test injection)."""
+    """Isolated application service container supporting native and Docker modes."""
 
-    def __init__(self, db_path: Optional[Path] = None, vault_path: Optional[Path] = None) -> None:
-        self.db = Database(db_path=db_path)
-        self.db.recover_stale_tasks()
+    def __init__(
+        self,
+        db_path: Optional[Path] = None,
+        vault_path: Optional[Path] = None,
+        database_url: Optional[str] = None,
+        recover_stale: bool = True,
+    ) -> None:
+        self.db = Database(db_path=db_path, database_url=database_url)
+        if recover_stale:
+            self.db.recover_stale_tasks()
         self.vault = SecretVault(vault_path=vault_path)
         self.scope_engine = ScopeEngine(self.db)
 
@@ -36,7 +44,8 @@ class AppContainer:
         self.task_engine = TaskEngine(
             self.db,
             self.rate_governor,
-            max_concurrent_tasks=int(gs.get("max_concurrent_tasks", 3)),
+            max_concurrent_tasks=int(gs.get("max_concurrent_tasks", 2)),
+            max_ram_percent=float(gs.get("max_ram_percent_threshold", 94.0)),
         )
         self.findings_service = FindingsService(self.db)
         self.asset_repo = AssetRepository(self.db, self.scope_engine)
@@ -52,3 +61,4 @@ class AppContainer:
         self.reports = ReportGenerator(self.db, self.scope_engine, self.vault)
         self.ai = AIService(self.db, self.vault)
         self.updater = UpdaterService(self.db)
+        self.docker = DockerService()

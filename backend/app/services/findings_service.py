@@ -1,4 +1,4 @@
-"""Centralized finding normalization, evidence-based severity scoring, deduplication, and triage."""
+"""Centralized finding normalization, deterministic rule-based severity, OWASP/CWE mapping, and triage."""
 
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from app.core.database import Database, row_to_dict, rows_to_dicts, utcnow_iso
 from app.core.security import redact_secrets
-
-SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
+from app.core.severity_engine import SEVERITY_ORDER, evaluate_deterministic_severity, map_owasp_category
 
 
 def compute_finding_fingerprint(
@@ -21,40 +20,13 @@ def compute_finding_fingerprint(
     affected_endpoint: str = "",
     cve: str = "",
 ) -> str:
-    """
-    Deterministic deduplication fingerprint across tools:
-    Normalizes asset, endpoint, port, CVE, or canonicalized title so repeated detections
-    from multiple scanners merge cleanly instead of inflating counts.
-    """
     norm_title = " ".join(title.lower().strip().split())
     key_material = f"{asset.lower().strip()}|{port or ''}|{affected_endpoint.lower().strip()}|{cve.upper().strip() or norm_title}"
     return hashlib.sha256(key_material.encode("utf-8")).hexdigest()[:32]
 
 
-def calibrate_severity(
-    proposed_severity: str,
-    *,
-    evidence: str = "",
-    confidence: str = "medium",
-    cve: str = "",
-) -> str:
-    """
-    Avoid blindly assigning 'critical' merely because an automated tool labels something critical.
-    Requires concrete strong evidence + high confidence (or verified CVE impact) for critical severity;
-    otherwise downgrades speculative/low-confidence critical claims to high/medium.
-    """
-    sev = proposed_severity.lower().strip()
-    if sev not in SEVERITY_ORDER:
-        sev = "informational"
-    if sev == "critical":
-        has_strong_evidence = len(evidence.strip()) >= 25
-        if confidence.lower() != "high" or not has_strong_evidence:
-            return "high" if has_strong_evidence else "medium"
-    return sev
-
-
 class FindingsService:
-    """Manages normalized, deduplicated security findings and triage lifecycle."""
+    """Manages normalized, evidence-backed, deduplicated security findings and triage lifecycle."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -68,6 +40,7 @@ class FindingsService:
         description: str,
         severity: str,
         detection_tool: str,
+        tool_version: str = "",
         ip_address: str = "",
         domain: str = "",
         port: Optional[int] = None,
@@ -75,17 +48,33 @@ class FindingsService:
         confidence: str = "medium",
         cve: str = "",
         cwe: str = "",
+        owasp_category: str = "",
         cvss: Optional[float] = None,
         evidence: str = "",
+        raw_output: str = "",
+        screenshot_path: str = "",
         affected_endpoint: str = "",
         assessment_method: str = "",
+        technical_impact: str = "",
         recommended_fix: str = "",
         references: Optional[List[str]] = None,
         assessment_run_id: str = "",
     ) -> Dict[str, Any]:
         clean_evidence = redact_secrets(evidence)
+        clean_raw = redact_secrets(raw_output)
         clean_method = redact_secrets(assessment_method)
-        final_sev = calibrate_severity(severity, evidence=clean_evidence, confidence=confidence, cve=cve)
+
+        # Deterministic rule-based severity + OWASP mapping
+        final_sev, sev_rationale = evaluate_deterministic_severity(
+            severity,
+            evidence=clean_evidence,
+            confidence=confidence,
+            cvss=cvss,
+            cve=cve,
+        )
+        owasp = owasp_category or map_owasp_category(cwe=cwe, title=title)
+        impact_text = technical_impact or f"{description} ({sev_rationale})"
+
         fp = compute_finding_fingerprint(
             asset=asset,
             title=title,
@@ -103,7 +92,6 @@ class FindingsService:
                 ).fetchone()
             )
             if existing:
-                # Merge tool attribution & stronger evidence without overwriting analyst triage status
                 tools = sorted({t.strip() for t in (existing["detection_tool"] + "," + detection_tool).split(",") if t.strip()})
                 merged_tool = ", ".join(tools)
                 best_sev = final_sev if SEVERITY_ORDER.get(final_sev, 0) > SEVERITY_ORDER.get(existing["severity"], 0) else existing["severity"]
@@ -116,11 +104,13 @@ class FindingsService:
                     SET detection_tool = ?,
                         severity = ?,
                         evidence = ?,
+                        raw_output = COALESCE(NULLIF(?, ''), raw_output),
+                        owasp_category = COALESCE(NULLIF(?, ''), owasp_category),
                         detection_timestamp = ?,
                         updated_at = ?
                     WHERE id = ?
                     """,
-                    (merged_tool, best_sev, merged_evidence, now, now, existing["id"]),
+                    (merged_tool, best_sev, merged_evidence, clean_raw[:4000], owasp, now, now, existing["id"]),
                 )
                 return row_to_dict(conn.execute("SELECT * FROM findings WHERE id = ?", (existing["id"],)).fetchone()) or existing
 
@@ -129,12 +119,13 @@ class FindingsService:
                 """
                 INSERT INTO findings (
                     id, project_id, fingerprint, asset, ip_address, domain, port, service,
-                    title, description, severity, confidence, cve, cwe, cvss, evidence,
-                    affected_endpoint, detection_tool, detection_timestamp, assessment_method,
+                    title, description, technical_impact, severity, confidence, cve, cwe, owasp_category,
+                    cvss, evidence, raw_output, screenshot_path, affected_endpoint,
+                    detection_tool, tool_version, detection_timestamp, assessment_method,
                     recommended_fix, references_json, verification_status, assessment_run_id,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
                 """,
                 (
                     finding_id,
@@ -147,14 +138,19 @@ class FindingsService:
                     service,
                     title,
                     description,
+                    impact_text,
                     final_sev,
                     confidence.lower(),
                     cve,
                     cwe,
+                    owasp,
                     cvss,
                     clean_evidence,
+                    clean_raw[:8000],
+                    screenshot_path,
                     affected_endpoint,
                     detection_tool,
+                    tool_version,
                     now,
                     clean_method,
                     recommended_fix,
@@ -180,6 +176,7 @@ class FindingsService:
         cwe: Optional[str] = None,
         confidence: Optional[str] = None,
         status: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         clauses = ["1=1"]
         params: List[Any] = []
@@ -216,6 +213,9 @@ class FindingsService:
         if status:
             clauses.append("LOWER(verification_status) = LOWER(?)")
             params.append(status)
+        if run_id:
+            clauses.append("assessment_run_id = ?")
+            params.append(run_id)
 
         sql = f"SELECT * FROM findings WHERE {' AND '.join(clauses)} ORDER BY created_at DESC"
         with self.db.connection() as conn:
@@ -253,7 +253,6 @@ class FindingsService:
         return row
 
     def compare_runs(self, project_id: str, run_a_id: str, run_b_id: str) -> Dict[str, Any]:
-        """Compare findings between two assessment runs for remediation tracking."""
         with self.db.connection() as conn:
             a_rows = rows_to_dicts(
                 conn.execute("SELECT * FROM findings WHERE project_id = ? AND assessment_run_id = ?", (project_id, run_a_id)).fetchall()

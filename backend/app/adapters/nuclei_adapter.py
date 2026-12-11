@@ -143,6 +143,6 @@ class NucleiAdapter:
             raise FileNotFoundError("Nuclei binary is not installed on this host.")
         ver = await self.get_version()
         args = build_safe_nuclei_command(self.binary, target_url, rate_limit_rps=rate_limit_rps)
-        with tempfile.TemporaryDirectory(prefix="aegis_nuclei_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="cyberreconix_nuclei_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
         return res, parse_nuclei_jsonl(res.stdout)

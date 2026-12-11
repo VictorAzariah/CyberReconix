@@ -58,14 +58,14 @@ export function AssetsPage({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-100">Attack Surface Asset Inventory</h1>
-          <p className="text-xs text-slate-400">Discovered IPs, domains, subdomains, services, cloud resources, web apps, and relationship graph.</p>
+          <h1 className="text-xl font-semibold text-zinc-100">Attack Surface Asset Inventory</h1>
+          <p className="text-xs text-zinc-400">Discovered IPs, domains, subdomains, services, cloud resources, web apps, and relationship graph.</p>
         </div>
         <div className="flex items-center gap-2">
           <select
             value={selectedProjectId}
             onChange={(e) => onSelectProject(e.target.value)}
-            className="px-3 py-1.5 rounded bg-[#0b1222] border border-slate-700 text-xs text-slate-100"
+            className="px-3 py-1.5 rounded bg-[#0A0A0A] border border-zinc-700 text-xs text-zinc-100"
           >
             <option value="">All Projects</option>
             {projects.map((p) => (
@@ -74,9 +74,9 @@ export function AssetsPage({
           </select>
           <button
             onClick={() => setShowGraph(!showGraph)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200"
           >
-            <Network className="w-3.5 h-3.5 text-sky-400" /> {showGraph ? 'Hide Graph' : 'Show Graph'}
+            <Network className="w-3.5 h-3.5 text-cyan-400" /> {showGraph ? 'Hide Graph' : 'Show Graph'}
           </button>
         </div>
       </div>
@@ -90,8 +90,8 @@ export function AssetsPage({
             onClick={() => setAssetType(t.id)}
             className={`px-3 py-1.5 rounded text-xs font-medium border ${
               assetType === t.id
-                ? 'bg-sky-950/60 border-sky-500 text-sky-200'
-                : 'bg-[#0b1222] border-slate-800 text-slate-400 hover:text-slate-200'
+                ? 'bg-cyan-950/60 border-cyan-500 text-cyan-200'
+                : 'bg-[#0A0A0A] border-zinc-800 text-zinc-400 hover:text-zinc-200'
             }`}
           >
             {t.label}
@@ -99,9 +99,9 @@ export function AssetsPage({
         ))}
       </div>
 
-      <div className="bg-[#0b1222] border border-slate-800 rounded-lg overflow-auto">
+      <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg overflow-auto">
         <table className="w-full text-left text-xs">
-          <thead className="bg-[#070c18] text-slate-400 border-b border-slate-800">
+          <thead className="bg-[#050505] text-zinc-400 border-b border-zinc-800">
             <tr>
               <th className="p-3">Type</th>
               <th className="p-3">Asset</th>
@@ -112,23 +112,23 @@ export function AssetsPage({
               <th className="p-3">Scope Status</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/70">
+          <tbody className="divide-y divide-zinc-800/70">
             {assets.length === 0 ? (
               <tr>
-                <td colSpan={7} className="p-6 text-center text-slate-500">No assets match the selected filter.</td>
+                <td colSpan={7} className="p-6 text-center text-zinc-500">No assets match the selected filter.</td>
               </tr>
             ) : (
               assets.map((a) => (
-                <tr key={a.id} className="hover:bg-slate-900/40">
-                  <td className="p-3 capitalize text-slate-300">{a.asset_type.replace('_', ' ')}</td>
-                  <td className="p-3 font-mono text-sky-300">{a.value}</td>
-                  <td className="p-3 font-mono text-slate-300">{a.ip_address || a.domain || '-'}</td>
-                  <td className="p-3 text-slate-300">{a.port ? `${a.port}/${a.protocol || 'tcp'}` : '-'}</td>
-                  <td className="p-3 text-slate-300">
+                <tr key={a.id} className="hover:bg-zinc-900/40">
+                  <td className="p-3 capitalize text-zinc-300">{a.asset_type.replace('_', ' ')}</td>
+                  <td className="p-3 font-mono text-cyan-300">{a.value}</td>
+                  <td className="p-3 font-mono text-zinc-300">{a.ip_address || a.domain || '-'}</td>
+                  <td className="p-3 text-zinc-300">{a.port ? `${a.port}/${a.protocol || 'tcp'}` : '-'}</td>
+                  <td className="p-3 text-zinc-300">
                     {`${a.service_name} ${a.service_version}`.trim() ||
                       ((a.metadata?.technologies as string[] | undefined)?.join(', ') || '-')}
                   </td>
-                  <td className="p-3 text-slate-400">{a.discovery_source}</td>
+                  <td className="p-3 text-zinc-400">{a.discovery_source}</td>
                   <td className="p-3"><VerificationBadge status={a.verification_status} /></td>
                 </tr>
               ))

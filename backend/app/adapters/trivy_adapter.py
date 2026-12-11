@@ -106,6 +106,6 @@ class TrivyAdapter:
             raise FileNotFoundError("Trivy is not installed on this host.")
         ver = await self.get_version()
         args = build_trivy_command(self.binary, target_type, target)
-        with tempfile.TemporaryDirectory(prefix="aegis_trivy_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="cyberreconix_trivy_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=300.0, tool_version=ver)
         return res, parse_trivy_json(res.stdout)

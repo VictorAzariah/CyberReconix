@@ -1,0 +1,26 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app:/app/backend:/app/backend/vendor/pathplunderer:/app/backend/vendor/endpointgalaxy \
+    CYBERRECONIX_DOCKER=1 \
+    CYBERRECONIX_DATA_DIR=/data
+
+WORKDIR /app
+
+# Web worker bundles PathPlunderer, EndpointGalaxy, and Wordlists with optional Go web tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY backend /app/backend
+COPY cyberreconix /app/cyberreconix
+COPY wordlists /app/wordlists
+COPY cyberreconix.py pyproject.toml /app/
+
+CMD ["celery", "-A", "app.core.celery_app", "worker", "-Q", "web", "--concurrency=2", "--loglevel=info"]

@@ -1,32 +1,33 @@
 """
-Professional HTML, DOCX, and PDF Report Generator for AegisScope.
-All exported content passes through secret redaction so credentials, tokens,
-API keys, and cookies are never embedded in generated reports.
+Professional HTML, DOCX, and PDF Report Generator for CyberReconix.
+Supports project-level and scan/run-level reporting, embeds evidence, exact commands,
+and safe screenshots inside SCREENSHOTS_DIR while strictly redacting all secrets.
 """
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from docx import Document
-from docx.shared import Pt, RGBColor
+from docx.shared import Inches, Pt, RGBColor
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.config import APP_NAME, APP_TAGLINE, APP_VERSION, REPORTS_DIR, ensure_data_directories
+from app.config import APP_NAME, APP_TAGLINE, APP_VERSION, REPORTS_DIR, SCREENSHOTS_DIR, ensure_data_directories
 from app.core.database import Database, row_to_dict, rows_to_dicts, utcnow_iso
 from app.core.scope_engine import ScopeEngine
 from app.core.security import SecretVault, redact_secrets
-from app.services.findings_service import SEVERITY_ORDER
+from app.core.severity_engine import SEVERITY_ORDER
 
 
 class ReportGenerator:
-    """Builds structured assessment bundles and renders HTML, DOCX, and PDF reports."""
+    """Builds project-level or scan-level assessment bundles and exports HTML, DOCX, and PDF."""
 
     def __init__(self, db: Database, scope_engine: ScopeEngine, vault: SecretVault) -> None:
         self.db = db
@@ -40,19 +41,36 @@ class ReportGenerator:
     def _scrub(self, text: Any) -> str:
         return redact_secrets(str(text or ""), self._active_secrets_list())
 
-    def gather_project_bundle(self, project_id: str) -> Dict[str, Any]:
+    @staticmethod
+    def _safe_screenshot_path(raw_path: str) -> Optional[Path]:
+        if not raw_path:
+            return None
+        try:
+            cand = Path(raw_path).resolve()
+            if SCREENSHOTS_DIR.resolve() in cand.parents and cand.is_file() and cand.suffix.lower() in (".png", ".jpg", ".jpeg"):
+                return cand
+        except Exception:
+            pass
+        return None
+
+    def gather_project_bundle(self, project_id: str, run_id: Optional[str] = None) -> Dict[str, Any]:
         with self.db.connection() as conn:
             project = row_to_dict(conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone())
             if not project:
                 raise ValueError(f"Project not found: {project_id}")
             assets = rows_to_dicts(conn.execute("SELECT * FROM assets WHERE project_id = ? ORDER BY asset_type, value", (project_id,)).fetchall())
-            findings = rows_to_dicts(conn.execute("SELECT * FROM findings WHERE project_id = ?", (project_id,)).fetchall())
+            if run_id:
+                findings = rows_to_dicts(conn.execute("SELECT * FROM findings WHERE project_id = ? AND assessment_run_id = ?", (project_id, run_id)).fetchall())
+                runs = rows_to_dicts(conn.execute("SELECT * FROM assessment_runs WHERE project_id = ? AND id = ?", (project_id, run_id)).fetchall())
+            else:
+                findings = rows_to_dicts(conn.execute("SELECT * FROM findings WHERE project_id = ?", (project_id,)).fetchall())
+                runs = rows_to_dicts(conn.execute("SELECT * FROM assessment_runs WHERE project_id = ? ORDER BY started_at DESC", (project_id,)).fetchall())
             tasks = rows_to_dicts(conn.execute("SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at DESC LIMIT 100", (project_id,)).fetchall())
-            runs = rows_to_dicts(conn.execute("SELECT * FROM assessment_runs WHERE project_id = ? ORDER BY started_at DESC", (project_id,)).fetchall())
+            evidence_rows = rows_to_dicts(conn.execute("SELECT * FROM evidence_artifacts WHERE project_id = ? ORDER BY created_at DESC LIMIT 50", (project_id,)).fetchall())
 
         scope = self.scope_engine.get_scope(project_id)
         settings = self.db.get_setting("global_settings", {}) or {}
-        org_name = self._scrub(settings.get("report_organization", "AegisScope Security Assessment"))
+        org_name = self._scrub(settings.get("report_organization", "CyberReconix Security Assessment"))
 
         findings.sort(key=lambda f: SEVERITY_ORDER.get(f["severity"], 0), reverse=True)
         sev_counts = {k: 0 for k in ("critical", "high", "medium", "low", "informational")}
@@ -63,6 +81,7 @@ class ReportGenerator:
         clean_findings = []
         for f in findings:
             refs = json.loads(f.get("references_json") or "[]")
+            sc_path = self._safe_screenshot_path(f.get("screenshot_path", ""))
             clean_findings.append({
                 "id": f["id"],
                 "title": self._scrub(f["title"]),
@@ -76,19 +95,23 @@ class ReportGenerator:
                 "service": self._scrub(f["service"]),
                 "cve": self._scrub(f["cve"]),
                 "cwe": self._scrub(f["cwe"]),
+                "owasp_category": self._scrub(f.get("owasp_category", "")),
                 "evidence": self._scrub(f["evidence"]),
+                "raw_output": self._scrub(f.get("raw_output", "")),
+                "screenshot_path": str(sc_path) if sc_path else "",
                 "affected_endpoint": self._scrub(f["affected_endpoint"]),
                 "description": self._scrub(f["description"]),
+                "technical_impact": self._scrub(f.get("technical_impact", "")),
                 "recommended_fix": self._scrub(f["recommended_fix"]),
                 "detection_tool": self._scrub(f["detection_tool"]),
+                "tool_version": self._scrub(f.get("tool_version", "")),
                 "detection_timestamp": f["detection_timestamp"],
                 "assessment_method": self._scrub(f["assessment_method"]),
                 "references": [self._scrub(r) for r in refs],
             })
 
-        clean_tasks = []
-        for t in tasks:
-            clean_tasks.append({
+        clean_tasks = [
+            {
                 "id": t["id"],
                 "mode": t["mode"],
                 "target": self._scrub(t["target"]),
@@ -99,12 +122,15 @@ class ReportGenerator:
                 "started_at": t["started_at"] or "",
                 "finished_at": t["finished_at"] or "",
                 "stdout_tail": self._scrub(t["stdout_tail"]),
-            })
+            }
+            for t in tasks
+        ]
 
         return {
             "generated_at": utcnow_iso(),
             "generator": f"{APP_NAME} v{APP_VERSION}",
             "organization": org_name,
+            "run_filter": run_id or "All Runs",
             "project": {
                 "id": project["id"],
                 "name": self._scrub(project["name"]),
@@ -146,27 +172,35 @@ class ReportGenerator:
             ],
             "findings": clean_findings,
             "tasks": clean_tasks,
+            "evidence_artifacts": evidence_rows,
         }
 
-    def generate_html(self, project_id: str, output_path: Optional[Path] = None) -> Path:
+    def generate_html(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None) -> Path:
         ensure_data_directories()
-        data = self.gather_project_bundle(project_id)
-        out = output_path or (REPORTS_DIR / f"aegisscope_report_{project_id}.html")
+        data = self.gather_project_bundle(project_id, run_id=run_id)
+        suffix = f"_{run_id}" if run_id else ""
+        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{suffix}.html")
 
         sev = data["summary"]["severity_distribution"]
         findings_html = ""
         for f in data["findings"]:
             refs_html = "".join(f"<li>{html.escape(r)}</li>" for r in f["references"])
+            img_html = ""
+            if f["screenshot_path"] and Path(f["screenshot_path"]).is_file():
+                b64 = base64.b64encode(Path(f["screenshot_path"]).read_bytes()).decode("ascii")
+                img_html = f'<div class="screenshot"><img src="data:image/png;base64,{b64}" alt="Finding Evidence"/></div>'
             findings_html += f"""
             <div class="finding-card sev-{html.escape(f['severity'])}">
               <div class="finding-header">
                 <span class="badge badge-{html.escape(f['severity'])}">{html.escape(f['severity'].upper())}</span>
                 <h3>{html.escape(f['title'])}</h3>
               </div>
-              <p><strong>Affected Asset:</strong> {html.escape(f['asset'])} | <strong>Endpoint:</strong> {html.escape(f['affected_endpoint'] or 'N/A')} | <strong>Port/Service:</strong> {html.escape(str(f['port'] or '-'))} / {html.escape(f['service'] or '-')}</p>
-              <p><strong>Tool:</strong> {html.escape(f['detection_tool'])} | <strong>Confidence:</strong> {html.escape(f['confidence'])} | <strong>Status:</strong> {html.escape(f['verification_status'])} {(' | <strong>CWE:</strong> ' + html.escape(f['cwe'])) if f['cwe'] else ''} {(' | <strong>CVE:</strong> ' + html.escape(f['cve'])) if f['cve'] else ''}</p>
-              <p><strong>Description & Risk:</strong> {html.escape(f['description'])}</p>
+              <p><strong>Asset:</strong> {html.escape(f['asset'])} | <strong>Endpoint:</strong> {html.escape(f['affected_endpoint'] or 'N/A')} | <strong>Port/Service:</strong> {html.escape(str(f['port'] or '-'))} / {html.escape(f['service'] or '-')}</p>
+              <p><strong>Tool:</strong> {html.escape(f['detection_tool'])} {html.escape(f['tool_version'])} | <strong>Confidence:</strong> {html.escape(f['confidence'])} | <strong>Status:</strong> {html.escape(f['verification_status'])} {(' | <strong>OWASP:</strong> ' + html.escape(f['owasp_category'])) if f['owasp_category'] else ''} {(' | <strong>CWE:</strong> ' + html.escape(f['cwe'])) if f['cwe'] else ''} {(' | <strong>CVE:</strong> ' + html.escape(f['cve'])) if f['cve'] else ''}</p>
+              <p><strong>Command / Method:</strong> <code>{html.escape(f['assessment_method'] or '-')}</code></p>
+              <p><strong>Description & Technical Impact:</strong> {html.escape(f['technical_impact'] or f['description'])}</p>
               <pre class="evidence">{html.escape(f['evidence'] or 'No raw evidence recorded.')}</pre>
+              {img_html}
               <p><strong>Recommended Remediation:</strong> {html.escape(f['recommended_fix'] or 'Review and harden affected configuration.')}</p>
               {f'<ul>{refs_html}</ul>' if refs_html else ''}
             </div>
@@ -189,24 +223,24 @@ class ReportGenerator:
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>AegisScope Security Assessment Report — {html.escape(data['project']['name'])}</title>
+<title>CyberReconix Security Assessment Report — {html.escape(data['project']['name'])}</title>
 <style>
-  body {{ font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 36px; line-height: 1.55; }}
-  .container {{ max-width: 1100px; margin: 0 auto; background: #111c33; border: 1px solid #233354; border-radius: 12px; padding: 36px; }}
+  body {{ font-family: 'Segoe UI', system-ui, sans-serif; background: #070c18; color: #e2e8f0; margin: 0; padding: 36px; line-height: 1.55; }}
+  .container {{ max-width: 1100px; margin: 0 auto; background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 36px; }}
   h1, h2, h3 {{ color: #f8fafc; }}
   .subtitle {{ color: #94a3b8; margin-top: -10px; }}
   .kpi-grid {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin: 20px 0; }}
-  .kpi {{ background: #0b1324; border: 1px solid #1e293b; border-radius: 8px; padding: 14px; text-align: center; }}
+  .kpi {{ background: #070c18; border: 1px solid #1e293b; border-radius: 8px; padding: 14px; text-align: center; }}
   .kpi .num {{ font-size: 24px; font-weight: 700; color: #38bdf8; }}
   .kpi .lbl {{ font-size: 12px; color: #94a3b8; text-transform: uppercase; }}
   table {{ width: 100%; border-collapse: collapse; margin: 16px 0 28px; font-size: 13px; }}
   th, td {{ border: 1px solid #1e293b; padding: 8px 10px; text-align: left; vertical-align: top; }}
-  th {{ background: #0b1324; color: #cbd5e1; }}
-  .finding-card {{ background: #0b1324; border: 1px solid #1e293b; border-left: 4px solid #64748b; border-radius: 8px; padding: 16px; margin-bottom: 16px; }}
+  th {{ background: #070c18; color: #cbd5e1; }}
+  .finding-card {{ background: #070c18; border: 1px solid #1e293b; border-left: 4px solid #64748b; border-radius: 8px; padding: 16px; margin-bottom: 16px; }}
   .sev-critical {{ border-left-color: #ef4444; }}
   .sev-high {{ border-left-color: #f97316; }}
   .sev-medium {{ border-left-color: #eab308; }}
-  .sev-low {{ border-left-color: #3b82f6; }}
+  .sev-low {{ border-left-color: #38bdf8; }}
   .sev-informational {{ border-left-color: #64748b; }}
   .finding-header {{ display: flex; align-items: center; gap: 10px; }}
   .badge {{ padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; }}
@@ -215,20 +249,22 @@ class ReportGenerator:
   .badge-medium {{ background: #713f12; color: #fef08a; }}
   .badge-low {{ background: #1e3a8a; color: #bfdbfe; }}
   .badge-informational {{ background: #334155; color: #e2e8f0; }}
-  pre {{ background: #060b16; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; color: #cbd5e1; white-space: pre-wrap; }}
+  pre {{ background: #04070f; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; color: #cbd5e1; white-space: pre-wrap; }}
+  .screenshot img {{ max-width: 100%; border-radius: 6px; margin: 8px 0; border: 1px solid #1e293b; }}
   .appendix-block {{ margin-bottom: 16px; }}
 </style>
 </head>
 <body>
 <div class="container">
   <h1>{html.escape(APP_NAME)} Security Assessment Report</h1>
-  <p class="subtitle">{html.escape(APP_TAGLINE)} &bull; {html.escape(data['organization'])} &bull; Generated {html.escape(data['generated_at'])}</p>
+  <p class="subtitle">{html.escape(APP_TAGLINE)} &bull; {html.escape(data['organization'])} &bull; Scope Filter: {html.escape(data['run_filter'])} &bull; Generated {html.escape(data['generated_at'])}</p>
 
-  <h2>1. Executive Summary</h2>
+  <h2>1. Executive Summary & Scope</h2>
   <p><strong>Project:</strong> {html.escape(data['project']['name'])}<br/>
-  <strong>Description:</strong> {html.escape(data['project']['description'] or 'Authorized security posture assessment.')}<br/>
-  <strong>Authorization Scope:</strong> IPs={html.escape(', '.join(data['scope']['authorized_ips']) or 'None')} | CIDRs={html.escape(', '.join(data['scope']['authorized_cidrs']) or 'None')} | Domains={html.escape(', '.join(data['scope']['authorized_domains']) or 'None')}<br/>
-  <strong>Rate Limits:</strong> {data['scope']['rate_limit_rps']} req/s (max concurrent targets: {data['scope']['max_concurrent_targets']})</p>
+  <strong>Description:</strong> {html.escape(data['project']['description'] or 'Authorized VAPT & attack surface assessment.')}<br/>
+  <strong>Authorized IPs:</strong> {html.escape(', '.join(data['scope']['authorized_ips']) or 'None')} | <strong>CIDRs:</strong> {html.escape(', '.join(data['scope']['authorized_cidrs']) or 'None')} | <strong>Domains:</strong> {html.escape(', '.join(data['scope']['authorized_domains']) or 'None')}<br/>
+  <strong>Exclusions:</strong> {html.escape(', '.join(data['scope']['excluded_ips'] + data['scope']['excluded_domains']) or 'None')}<br/>
+  <strong>Rate Controls:</strong> {data['scope']['rate_limit_rps']} req/s (max concurrent targets: {data['scope']['max_concurrent_targets']})</p>
 
   <div class="kpi-grid">
     <div class="kpi"><div class="num">{data['summary']['total_assets']}</div><div class="lbl">Assets</div></div>
@@ -239,23 +275,23 @@ class ReportGenerator:
     <div class="kpi"><div class="num">{sev['low'] + sev['informational']}</div><div class="lbl">Low / Info</div></div>
   </div>
 
-  <h2>2. Technical Findings</h2>
-  {findings_html or '<p>No security findings recorded for this project yet.</p>'}
+  <h2>2. Detailed Technical Findings</h2>
+  {findings_html or '<p>No security findings recorded for this selection.</p>'}
 
-  <h2>3. Asset Inventory</h2>
+  <h2>3. Assets Assessed</h2>
   <table>
     <thead><tr><th>Type</th><th>Asset</th><th>Port</th><th>Service</th><th>Version</th><th>Scope Status</th></tr></thead>
     <tbody>{assets_rows or '<tr><td colspan="6">No assets recorded.</td></tr>'}</tbody>
   </table>
 
-  <h2>4. Assessment Methodology & Executed Tasks</h2>
-  <p>Assessments adhered to AegisScope deterministic scope validation, conservative rate limiting, and non-destructive configuration checks. Credentials and secrets are automatically redacted from all output artifacts.</p>
+  <h2>4. Methodology, Tools Used & Limitations</h2>
+  <p>Assessments followed CyberReconix deterministic scope validation, conservative rate limits, non-destructive service posture checks, and rule-based severity evaluation. Automated password brute-forcing and exploitation payloads are excluded by policy; secrets are redacted prior to export.</p>
   <table>
-    <thead><tr><th>Task ID</th><th>Mode</th><th>Tool</th><th>Version</th><th>Status</th><th>Command / Method</th></tr></thead>
+    <thead><tr><th>Task ID</th><th>Mode</th><th>Tool</th><th>Version</th><th>Status</th><th>Command Executed</th></tr></thead>
     <tbody>{tasks_rows or '<tr><td colspan="6">No tasks executed yet.</td></tr>'}</tbody>
   </table>
 
-  <h2>5. Appendices — Scan Output Excerpts</h2>
+  <h2>5. Appendix — Raw Output Excerpts</h2>
   {appendices_html or '<p>No raw scan excerpts recorded.</p>'}
 </div>
 </body>
@@ -263,22 +299,23 @@ class ReportGenerator:
         out.write_text(html_doc, encoding="utf-8")
         return out
 
-    def generate_docx(self, project_id: str, output_path: Optional[Path] = None) -> Path:
+    def generate_docx(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None) -> Path:
         ensure_data_directories()
-        data = self.gather_project_bundle(project_id)
-        out = output_path or (REPORTS_DIR / f"aegisscope_report_{project_id}.docx")
+        data = self.gather_project_bundle(project_id, run_id=run_id)
+        suffix = f"_{run_id}" if run_id else ""
+        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{suffix}.docx")
 
         doc = Document()
-        title = doc.add_heading(f"{APP_NAME} Security Assessment Report", level=0)
+        doc.add_heading(f"{APP_NAME} Security Assessment Report", level=0)
         p_sub = doc.add_paragraph(f"{APP_TAGLINE} | {data['organization']} | Generated: {data['generated_at']}")
         p_sub.runs[0].font.color.rgb = RGBColor(100, 116, 139)
 
-        doc.add_heading("1. Executive Summary", level=1)
-        doc.add_paragraph(f"Project: {data['project']['name']}")
+        doc.add_heading("1. Executive Summary & Scope", level=1)
+        doc.add_paragraph(f"Project: {data['project']['name']} (Filter: {data['run_filter']})")
         doc.add_paragraph(f"Description: {data['project']['description'] or 'Authorized security assessment.'}")
         sev = data["summary"]["severity_distribution"]
         doc.add_paragraph(
-            f"Total Assets: {data['summary']['total_assets']} | Total Findings: {data['summary']['total_findings']} "
+            f"Assets: {data['summary']['total_assets']} | Findings: {data['summary']['total_findings']} "
             f"(Critical: {sev['critical']}, High: {sev['high']}, Medium: {sev['medium']}, Low: {sev['low']}, Info: {sev['informational']})"
         )
         doc.add_paragraph(
@@ -287,20 +324,23 @@ class ReportGenerator:
             f"Domains: {', '.join(data['scope']['authorized_domains']) or 'None'}"
         )
 
-        doc.add_heading("2. Technical Findings", level=1)
+        doc.add_heading("2. Detailed Technical Findings", level=1)
         if not data["findings"]:
             doc.add_paragraph("No security findings recorded.")
         for idx, f in enumerate(data["findings"], 1):
             doc.add_heading(f"{idx}. [{f['severity'].upper()}] {f['title']}", level=2)
             doc.add_paragraph(
                 f"Asset: {f['asset']} | Endpoint: {f['affected_endpoint'] or 'N/A'} | "
-                f"Port/Service: {f['port'] or '-'} / {f['service'] or '-'} | Tool: {f['detection_tool']}"
+                f"Port/Service: {f['port'] or '-'} / {f['service'] or '-'} | Tool: {f['detection_tool']} {f['tool_version']} | OWASP: {f['owasp_category']}"
             )
-            doc.add_paragraph(f"Description: {f['description']}")
+            doc.add_paragraph(f"Command/Method: {f['assessment_method'] or '-'}")
+            doc.add_paragraph(f"Description & Impact: {f['technical_impact'] or f['description']}")
             doc.add_paragraph(f"Evidence: {f['evidence'] or 'N/A'}")
+            if f["screenshot_path"] and Path(f["screenshot_path"]).is_file():
+                doc.add_picture(f["screenshot_path"], width=Inches(5.5))
             doc.add_paragraph(f"Recommended Remediation: {f['recommended_fix'] or 'Review configuration.'}")
 
-        doc.add_heading("3. Asset Inventory", level=1)
+        doc.add_heading("3. Assets Assessed", level=1)
         table = doc.add_table(rows=1, cols=5)
         table.style = "Table Grid"
         hdr = table.rows[0].cells
@@ -313,15 +353,15 @@ class ReportGenerator:
             row_cells[3].text = f"{a['service_name']} {a['service_version']}".strip() or "-"
             row_cells[4].text = str(a["verification_status"])
 
-        doc.add_heading("4. Assessment Methodology", level=1)
+        doc.add_heading("4. Methodology & Limitations", level=1)
         doc.add_paragraph(
             f"Rate Limit: {data['scope']['rate_limit_rps']} req/s | Max Concurrent Targets: {data['scope']['max_concurrent_targets']} | "
-            "Conservative non-intrusive profiles enforced. Secrets automatically redacted."
+            "Conservative non-destructive profiles enforced. Secrets automatically redacted."
         )
         for t in data["tasks"]:
             doc.add_paragraph(f"• {t['id']} [{t['mode']}] {t['tool']} ({t['status']}): {t['executed_command'] or 'internal'}", style="List Bullet")
 
-        doc.add_heading("5. Appendices", level=1)
+        doc.add_heading("5. Appendix", level=1)
         for t in data["tasks"][:10]:
             if t["stdout_tail"]:
                 p = doc.add_paragraph(f"Task {t['id']} ({t['target']}):\n{t['stdout_tail'][-800:]}")
@@ -331,12 +371,13 @@ class ReportGenerator:
         doc.save(str(out))
         return out
 
-    def generate_pdf(self, project_id: str, output_path: Optional[Path] = None) -> Path:
+    def generate_pdf(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None) -> Path:
         ensure_data_directories()
-        data = self.gather_project_bundle(project_id)
-        out = output_path or (REPORTS_DIR / f"aegisscope_report_{project_id}.pdf")
+        data = self.gather_project_bundle(project_id, run_id=run_id)
+        suffix = f"_{run_id}" if run_id else ""
+        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{suffix}.pdf")
 
-        doc = SimpleDocTemplate(str(out), pagesize=LETTER, title=f"AegisScope Report - {data['project']['name']}")
+        doc = SimpleDocTemplate(str(out), pagesize=LETTER, title=f"CyberReconix Report - {data['project']['name']}")
         styles = getSampleStyleSheet()
         h1 = styles["Heading1"]
         h2 = styles["Heading2"]
@@ -347,8 +388,8 @@ class ReportGenerator:
             Paragraph(f"{html.escape(APP_NAME)} Security Assessment Report", styles["Title"]),
             Paragraph(html.escape(f"{APP_TAGLINE} | {data['organization']} | Generated {data['generated_at']}"), body),
             Spacer(1, 12),
-            Paragraph("1. Executive Summary", h1),
-            Paragraph(html.escape(f"Project: {data['project']['name']}"), body),
+            Paragraph("1. Executive Summary & Scope", h1),
+            Paragraph(html.escape(f"Project: {data['project']['name']} ({data['run_filter']})"), body),
             Paragraph(html.escape(f"Description: {data['project']['description'] or 'Authorized assessment.'}"), body),
         ]
 
@@ -364,18 +405,20 @@ class ReportGenerator:
         )
         story.append(Spacer(1, 10))
 
-        story.append(Paragraph("2. Technical Findings", h1))
+        story.append(Paragraph("2. Detailed Technical Findings", h1))
         if not data["findings"]:
             story.append(Paragraph("No security findings recorded.", body))
         for idx, f in enumerate(data["findings"], 1):
             story.append(Paragraph(html.escape(f"{idx}. [{f['severity'].upper()}] {f['title']}"), h2))
-            story.append(Paragraph(html.escape(f"Asset: {f['asset']} | Endpoint: {f['affected_endpoint'] or 'N/A'} | Tool: {f['detection_tool']}"), body))
-            story.append(Paragraph(html.escape(f"Description: {f['description']}"), body))
+            story.append(Paragraph(html.escape(f"Asset: {f['asset']} | Endpoint: {f['affected_endpoint'] or 'N/A'} | Tool: {f['detection_tool']} | OWASP: {f['owasp_category']}"), body))
+            story.append(Paragraph(html.escape(f"Impact: {f['technical_impact'] or f['description']}"), body))
             story.append(Paragraph(html.escape(f"Evidence: {f['evidence'] or 'N/A'}"), mono))
+            if f["screenshot_path"] and Path(f["screenshot_path"]).is_file():
+                story.append(RLImage(f["screenshot_path"], width=420, height=220, kind="proportional"))
             story.append(Paragraph(html.escape(f"Remediation: {f['recommended_fix'] or 'Review configuration.'}"), body))
             story.append(Spacer(1, 6))
 
-        story.append(Paragraph("3. Asset Inventory", h1))
+        story.append(Paragraph("3. Assets Assessed", h1))
         table_data = [["Type", "Asset", "Port", "Service", "Status"]]
         for a in data["assets"][:80]:
             table_data.append([
@@ -396,7 +439,7 @@ class ReportGenerator:
         story.append(t)
         story.append(Spacer(1, 10))
 
-        story.append(Paragraph("4. Assessment Methodology & Appendices", h1))
+        story.append(Paragraph("4. Methodology & Appendix", h1))
         story.append(
             Paragraph(
                 html.escape(

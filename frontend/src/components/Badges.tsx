@@ -1,11 +1,11 @@
 import type { Severity, TaskStatus } from '../types'
 
 const SEV_STYLES: Record<Severity, string> = {
-  critical: 'bg-red-950/80 text-red-300 border-red-700/60',
-  high: 'bg-orange-950/80 text-orange-300 border-orange-700/60',
-  medium: 'bg-amber-950/80 text-amber-300 border-amber-700/60',
-  low: 'bg-sky-950/80 text-sky-300 border-sky-700/60',
-  informational: 'bg-slate-800/80 text-slate-300 border-slate-600/60',
+  critical: 'bg-red-950/90 text-red-400 border-red-700/70',
+  high: 'bg-orange-950/90 text-orange-400 border-orange-700/70',
+  medium: 'bg-amber-950/90 text-amber-400 border-amber-700/70',
+  low: 'bg-cyan-950/90 text-cyan-300 border-cyan-700/70',
+  informational: 'bg-zinc-900 text-zinc-300 border-zinc-700',
 }
 
 export function SeverityBadge({ severity }: { severity: string }) {
@@ -19,14 +19,14 @@ export function SeverityBadge({ severity }: { severity: string }) {
 }
 
 const TASK_STYLES: Record<TaskStatus, string> = {
-  queued: 'bg-slate-800 text-slate-300 border-slate-600/50',
-  validating: 'bg-indigo-950 text-indigo-300 border-indigo-700/60',
-  running: 'bg-sky-950 text-sky-300 border-sky-600/60',
-  paused: 'bg-amber-950 text-amber-300 border-amber-600/60',
-  completed: 'bg-emerald-950 text-emerald-300 border-emerald-700/60',
-  failed: 'bg-red-950 text-red-300 border-red-700/60',
-  cancelled: 'bg-zinc-900 text-zinc-400 border-zinc-700/60',
-  waiting_for_approval: 'bg-purple-950 text-purple-300 border-purple-700/60',
+  queued: 'bg-zinc-900 text-zinc-300 border-zinc-700',
+  validating: 'bg-violet-950/90 text-violet-300 border-violet-700/70',
+  running: 'bg-cyan-950/90 text-cyan-300 border-cyan-600/70',
+  paused: 'bg-amber-950/90 text-amber-300 border-amber-600/70',
+  completed: 'bg-emerald-950/90 text-emerald-400 border-emerald-700/70',
+  failed: 'bg-red-950/90 text-red-400 border-red-700/70',
+  cancelled: 'bg-zinc-900 text-zinc-400 border-zinc-700',
+  waiting_for_approval: 'bg-fuchsia-950/90 text-fuchsia-300 border-fuchsia-700/70',
 }
 
 export function TaskStatusBadge({ status }: { status: TaskStatus }) {
@@ -41,10 +41,10 @@ export function TaskStatusBadge({ status }: { status: TaskStatus }) {
 export function VerificationBadge({ status }: { status: string }) {
   const cls =
     status === 'verified'
-      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/50'
+      ? 'bg-emerald-950/90 text-emerald-400 border-emerald-700/60'
       : status === 'unverified'
-        ? 'bg-amber-950/80 text-amber-300 border-amber-700/50'
-        : 'bg-red-950/70 text-red-300 border-red-700/50'
+        ? 'bg-amber-950/90 text-amber-300 border-amber-700/60'
+        : 'bg-red-950/90 text-red-400 border-red-700/60'
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium border ${cls}`}>
       {status}

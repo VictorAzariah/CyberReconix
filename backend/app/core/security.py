@@ -1,4 +1,4 @@
-"""OS-protected credential storage and secret redaction utilities."""
+"""OS-protected credential storage and secret redaction utilities for CyberReconix."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _dpapi_protect(raw: bytes) -> bytes:
     kernel32 = ctypes.windll.kernel32
     in_blob = _DATA_BLOB(len(raw), ctypes.create_string_buffer(raw, len(raw)))
     out_blob = _DATA_BLOB()
-    if not crypt32.CryptProtectData(ctypes.byref(in_blob), "AegisScopeSecret", None, None, None, 0, ctypes.byref(out_blob)):
+    if not crypt32.CryptProtectData(ctypes.byref(in_blob), "CyberReconixSecret", None, None, None, 0, ctypes.byref(out_blob)):
         raise OSError("Windows DPAPI CryptProtectData failed")
     try:
         return ctypes.string_at(out_blob.pbData, out_blob.cbData)
@@ -60,9 +60,8 @@ def _dpapi_unprotect(enc: bytes) -> bytes:
 
 class SecretVault:
     """
-    Stores optional integration credentials (e.g., OpenRouter API key) securely.
-    Uses Windows DPAPI on Windows and strict 0o600 file permissions on POSIX.
-    Credentials are never returned in plaintext to frontend state or stored in logs/reports.
+    Stores optional integration credentials securely.
+    Uses Windows DPAPI on Windows and strict 0o600 permissions on Linux/Docker/WSL.
     """
 
     def __init__(self, vault_path: Optional[Path] = None) -> None:

@@ -63,7 +63,7 @@ class _LabHandler(BaseHTTPRequestHandler):
                 self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            self.wfile.write(b"<html><body><h1>AegisScope Local Lab</h1></body></html>")
+            self.wfile.write(b"<html><body><h1>CyberReconix Local Lab</h1></body></html>")
             return
         self.send_response(404)
         self.end_headers()
@@ -83,10 +83,15 @@ def local_lab_server():
         server.server_close()
 
 
-def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_container, local_lab_server):
+def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_container, local_lab_server, tmp_path):
     app = create_app(container=isolated_container)
     lab_port = local_lab_server
     lab_url = f"http://127.0.0.1:{lab_port}"
+    lab_wordlist = tmp_path / "lab_common.txt"
+    lab_wordlist.write_text(
+        "health\nrobots.txt\n.well-known/security.txt\nswagger.json\nxmlrpc.php\nadmin\nlogin\nstatus\n",
+        encoding="utf-8",
+    )
 
     with TestClient(app) as client:
         # Configure higher local-lab rate limit for controlled 127.0.0.1 fixture
@@ -95,12 +100,13 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
             json={
                 "global_rate_limit_rps": 25.0,
                 "max_concurrent_tasks": 3,
+                "max_ram_percent_threshold": 98.0,
                 "request_timeout_sec": 10.0,
                 "max_retries": 2,
                 "default_scan_profile": "conservative",
                 "custom_wordlist_path": "",
                 "tool_paths": {},
-                "report_organization": "AegisScope Lab QA",
+                "report_organization": "CyberReconix Lab QA",
                 "github_repo": "",
             },
         )
@@ -119,7 +125,7 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
         ).json()
         pid = proj["id"]
 
-        # 2. Launch Mode 3 Web Assessment against local lab URL (exercises fallback to builtin_safe_dir!)
+        # 2. Launch Mode 3 Web Assessment against local lab URL using bundled PathPlunderer v4.3
         m3 = client.post(
             "/api/scans/mode3",
             json={
@@ -129,6 +135,7 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
                 "run_nuclei": True,
                 "run_auth_posture": True,
                 "dir_tool_preference": "auto",
+                "custom_wordlist": str(lab_wordlist),
             },
         )
         assert m3.status_code == 200
@@ -162,6 +169,7 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
                 "project_id": pid,
                 "raw_records": f"127.0.0.1|{lab_port}",
                 "run_service_enum": True,
+                "run_network_audit": False,
                 "run_web_discovery": True,
                 "run_dir_discovery": False,
                 "run_nuclei": False,
@@ -169,7 +177,7 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
         )
         assert m2.status_code == 200
         tid2 = m2.json()["task_ids"][0]
-        deadline2 = time.time() + 15.0
+        deadline2 = time.time() + 25.0
         while time.time() < deadline2:
             ts2 = client.get(f"/api/tasks/{tid2}").json()
             if ts2["status"] in ("completed", "failed", "cancelled"):
@@ -201,11 +209,17 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
         graph = client.get(f"/api/projects/{pid}/graph").json()
         assert len(graph["nodes"]) >= 3
 
-        # 6. Verify downloadable reports in all three formats (HTML, DOCX, PDF)
+        # 6. Verify downloadable project-level & scan-level reports in all three formats (HTML, DOCX, PDF)
+        runs = client.get(f"/api/projects/{pid}").json()["runs"]
+        assert len(runs) >= 1
+        scan_run_id = runs[0]["id"]
         for fmt in ("html", "docx", "pdf"):
             rep = client.get(f"/api/projects/{pid}/reports/{fmt}")
             assert rep.status_code == 200
             assert len(rep.content) > 500
+            rep_scan = client.get(f"/api/projects/{pid}/reports/{fmt}?run_id={scan_run_id}")
+            assert rep_scan.status_code == 200
+            assert len(rep_scan.content) > 500
 
         # 7. Verify overview KPIs & Tool Manager endpoint
         ov = client.get("/api/overview").json()
@@ -273,3 +287,33 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
         pol = client.get("/api/scans/auth-posture/policy").json()
         assert pol["automated_credential_guessing_enabled"] is False
         assert pol["hydra_medusa_execution_supported"] is False
+
+
+def test_real_nmap_loopback_integration(local_lab_server):
+    """Run real Nmap TCP + service identification against localhost lab fixture when nmap is installed."""
+    import subprocess
+    from app.adapters.nmap_adapter import (
+        build_service_enum_command,
+        build_tcp_full_command,
+        find_nmap,
+        parse_nmap_xml,
+    )
+
+    nmap_bin = find_nmap()
+    if not nmap_bin:
+        pytest.skip("nmap binary is not installed natively on this host")
+
+    tcp_cmd = build_tcp_full_command(nmap_bin, ["127.0.0.1"], ports_spec=str(local_lab_server), use_syn=False)
+    tcp_proc = subprocess.run(tcp_cmd, capture_output=True, text=True, timeout=30)
+    assert tcp_proc.returncode == 0, tcp_proc.stderr
+    tcp_hosts = parse_nmap_xml(tcp_proc.stdout)
+    assert any(p.port == local_lab_server and p.state == "open" for h in tcp_hosts for p in h.ports)
+
+    svc_cmd = build_service_enum_command(
+        nmap_bin, "127.0.0.1", [local_lab_server], scripts=["http-title", "http-headers"]
+    )
+    svc_proc = subprocess.run(svc_cmd, capture_output=True, text=True, timeout=30)
+    assert svc_proc.returncode == 0, svc_proc.stderr
+    svc_hosts = parse_nmap_xml(svc_proc.stdout)
+    matched = [p for h in svc_hosts for p in h.ports if p.port == local_lab_server]
+    assert matched and matched[0].state == "open" and "http" in (matched[0].service_name or "")

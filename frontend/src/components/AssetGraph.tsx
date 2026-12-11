@@ -18,13 +18,13 @@ interface GraphEdge {
 const COLUMN_ORDER = ['domain', 'subdomain', 'ip', 'cloud_resource', 'service', 'web_app', 'finding']
 
 const NODE_COLORS: Record<string, string> = {
-  domain: '#38bdf8',
-  subdomain: '#818cf8',
-  ip: '#2dd4bf',
-  cloud_resource: '#a78bfa',
-  service: '#fbbf24',
+  domain: '#22d3ee',
+  subdomain: '#a78bfa',
+  ip: '#10b981',
+  cloud_resource: '#e879f9',
+  service: '#f59e0b',
   web_app: '#34d399',
-  finding: '#f87171',
+  finding: '#ef4444',
 }
 
 export function AssetGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[] }) {
@@ -65,15 +65,15 @@ export function AssetGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphE
 
   if (!nodes.length) {
     return (
-      <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-8 text-center text-sm text-slate-400">
+      <div className="bg-[#0A0A0A] border border-zinc-800/80 rounded-lg p-8 text-center text-sm text-zinc-400">
         No asset relationship graph nodes recorded for this project yet. Run an assessment or passive discovery to populate the topology.
       </div>
     )
   }
 
   return (
-    <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+    <div className="bg-[#0A0A0A] border border-zinc-800/80 rounded-lg p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
         <span>Attack Surface Relationship Graph (Domain → Subdomain → IP / Cloud → Service → Web App → Finding)</span>
         <div className="flex flex-wrap gap-3">
           {layout.activeCols.map((t) => (
@@ -85,7 +85,7 @@ export function AssetGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphE
         </div>
       </div>
 
-      <div className="overflow-auto border border-slate-800/80 rounded bg-[#070c18]">
+      <div className="overflow-auto border border-zinc-800 rounded bg-[#050505]">
         <svg width={layout.width} height={layout.height} className="block">
           {layout.activeCols.map((col, idx) => (
             <text
@@ -93,7 +93,7 @@ export function AssetGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphE
               x={40 + idx * layout.colWidth + 78}
               y={26}
               textAnchor="middle"
-              fill="#64748b"
+              fill="#71717a"
               fontSize="11"
               fontWeight="600"
             >
@@ -113,7 +113,7 @@ export function AssetGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphE
                 y1={src.y + 20}
                 x2={dst.x}
                 y2={dst.y + 20}
-                stroke={highlight ? '#38bdf8' : '#1e293b'}
+                stroke={highlight ? '#22d3ee' : '#27272a'}
                 strokeWidth={highlight ? 2 : 1.2}
                 strokeDasharray={src.node.verification_status === 'unverified' ? '4 3' : undefined}
               />

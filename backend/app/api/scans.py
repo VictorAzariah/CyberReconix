@@ -1,8 +1,10 @@
-"""Validation, Scan Launch (Modes 1-3 + Advanced), Live Task Management & SSE Stream API."""
+"""
+Validation, Scan Launch (Modes 1-3, Network Audit, Brute Force / Content Discovery,
+Subdomain, Cloud, Red Team 9-Stage, Auth Posture), Pre-Scan Checklist & Live SSE Stream API.
+"""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Any, Dict, List, Optional
 
@@ -11,19 +13,150 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.models.schemas import (
     AuthPostureRequest,
+    BruteForceModuleRequest,
     CloudScanRequest,
-    EnterpriseReconRequest,
     IPValidationRequest,
     Mode1ScanRequest,
     Mode2ScanRequest,
     Mode3ScanRequest,
+    NetworkAuditRequest,
     PortListValidationRequest,
+    RedTeamReconRequest,
     SubdomainScanRequest,
     URLValidationRequest,
 )
 from app.services.validators import validate_ip_list, validate_port_records, validate_url_list
 
 router = APIRouter(prefix="/api", tags=["scans"])
+
+
+@router.get("/checklist")
+async def api_prescan_checklist(request: Request) -> Dict[str, Any]:
+    """Return Pre-Scan Checklist showing tools, availability, versions, impact, and safe defaults."""
+    c = request.app.state.container
+    tools_data = await c.tool_manager.check_all()
+    by_name = {t["name"]: t for t in tools_data["tools"]}
+
+    items = [
+        {
+            "id": "nmap_tcp",
+            "tool": "nmap",
+            "name": "Nmap TCP & Service Discovery (-sV -sC)",
+            "purpose": "Identify open TCP ports and services conservatively without intrusive scripts.",
+            "available": by_name["nmap"]["installed"],
+            "installed_version": by_name["nmap"]["version"] or "Not installed",
+            "latest_known_version": by_name["nmap"]["latest_known_version"],
+            "expected_impact": "Low (conservative --max-rate 10 pps)",
+            "execution_mode": "Active (Safe)",
+            "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "network_misconfig",
+            "tool": "cyberreconix_network_assessor",
+            "name": "Network Service Posture (SSH / SMB / LDAP / FTP / SNMP / NFS / DNS)",
+            "purpose": "Non-destructive protocol handshake & configuration checks across discovered ports.",
+            "available": True,
+            "installed_version": "1.0 (Built-in)",
+            "latest_known_version": "1.0",
+            "expected_impact": "Low (single handshake per port)",
+            "execution_mode": "Active (Non-Destructive)",
+            "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "web_tls_assessor",
+            "tool": "cyberreconix_web_assessor",
+            "name": "HTTP / TLS / Security Headers / CORS / CMS Hygiene",
+            "purpose": "Inspect TLS ciphers/certs, HSTS/CSP, HTTP methods, cookies, and WordPress/Drupal exposure.",
+            "available": True,
+            "installed_version": "1.0 (Built-in)",
+            "latest_known_version": "1.0",
+            "expected_impact": "Low",
+            "execution_mode": "Active (Safe)",
+            "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "pathplunderer_dir",
+            "tool": "pathplunderer",
+            "name": "PathPlunderer Directory Discovery (common.txt)",
+            "purpose": "Rate-limited directory & configuration discovery with Gobuster/Feroxbuster fallback.",
+            "available": by_name["pathplunderer"]["installed"],
+            "installed_version": by_name["pathplunderer"]["version"] or "4.3",
+            "latest_known_version": "4.3",
+            "expected_impact": "Low-Medium (auto-throttled)",
+            "execution_mode": "Active (Rate-Limited)",
+            "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "nuclei_safe",
+            "tool": "nuclei",
+            "name": "Nuclei Safe Templates (misconfig, exposure, ssl, tls, tech)",
+            "purpose": "Run strictly allowlisted non-intrusive Nuclei checks at 1 req/s.",
+            "available": by_name["nuclei"]["installed"],
+            "installed_version": by_name["nuclei"]["version"] or "Not installed",
+            "latest_known_version": by_name["nuclei"]["latest_known_version"],
+            "expected_impact": "Low (1 req/s, exploit/dos/fuzz excluded)",
+            "execution_mode": "Active (Allowlisted)",
+            "default_enabled": by_name["nuclei"]["installed"],
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "endpoint_galaxy_passive",
+            "tool": "endpoint_galaxy",
+            "name": "EndpointGalaxy Passive Reconnaissance",
+            "purpose": "Gather passive CT, DNS, and historical endpoint intelligence.",
+            "available": by_name["endpoint_galaxy"]["installed"],
+            "installed_version": by_name["endpoint_galaxy"]["version"] or "4.2.0",
+            "latest_known_version": "4.2.0",
+            "expected_impact": "None (Passive)",
+            "execution_mode": "Passive",
+            "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "trivy_scan",
+            "tool": "trivy",
+            "name": "Trivy Container & IaC Scanner",
+            "purpose": "Scan local repositories, Dockerfiles, and images for known CVEs and misconfigurations.",
+            "available": by_name["trivy"]["installed"],
+            "installed_version": by_name["trivy"]["version"] or "Not installed",
+            "latest_known_version": by_name["trivy"]["latest_known_version"],
+            "expected_impact": "None (Local)",
+            "execution_mode": "Local Static Scan",
+            "default_enabled": False,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "subdomain_wordlist",
+            "tool": "pathplunderer",
+            "name": "Subdomain Wordlist Enumeration",
+            "purpose": "Active DNS resolution against bundled PathPlunderer subdomain wordlist.",
+            "available": True,
+            "installed_version": "4.3",
+            "latest_known_version": "4.3",
+            "expected_impact": "Medium (DNS queries)",
+            "execution_mode": "Active (Approval Required)",
+            "default_enabled": False,
+            "requires_separate_approval": True,
+        },
+        {
+            "id": "auth_posture",
+            "tool": "cyberreconix_auth_posture",
+            "name": "Authentication & XML-RPC Posture Check (No Password Brute-Force)",
+            "purpose": "Check XML-RPC exposure and transport/cookie auth posture. Hydra/Medusa brute-forcing disabled.",
+            "available": True,
+            "installed_version": "1.0",
+            "latest_known_version": "1.0",
+            "expected_impact": "Low (Configuration Only)",
+            "execution_mode": "Active (Approval Required)",
+            "default_enabled": False,
+            "requires_separate_approval": True,
+        },
+    ]
+    return {"checklist": items}
 
 
 @router.post("/validate/ips")
@@ -46,7 +179,7 @@ async def api_download_ip_validation(payload: IPValidationRequest, request: Requ
     )
     return JSONResponse(
         content=res,
-        headers={"Content-Disposition": 'attachment; filename="aegisscope_ip_validation.json"'},
+        headers={"Content-Disposition": 'attachment; filename="cyberreconix_ip_validation.json"'},
     )
 
 
@@ -97,6 +230,29 @@ async def api_launch_mode3(payload: Mode3ScanRequest, request: Request) -> Dict[
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@router.post("/scans/network-audit")
+async def api_launch_network_audit(payload: NetworkAuditRequest, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        return c.orchestrator.launch_network_audit(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/scans/bruteforce")
+async def api_launch_bruteforce(payload: BruteForceModuleRequest, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        return c.orchestrator.launch_bruteforce_module(payload)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/scans/bruteforce/policy")
+async def api_bruteforce_policy(request: Request) -> Dict[str, Any]:
+    return request.app.state.container.orchestrator.auth_posture.get_module_policy_status()
+
+
 @router.post("/scans/subdomain")
 async def api_launch_subdomain(payload: SubdomainScanRequest, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
@@ -115,11 +271,12 @@ async def api_launch_cloud(payload: CloudScanRequest, request: Request) -> Dict[
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@router.post("/scans/redteam")
 @router.post("/scans/enterprise")
-async def api_launch_enterprise(payload: EnterpriseReconRequest, request: Request) -> Dict[str, Any]:
+async def api_launch_redteam(payload: RedTeamReconRequest, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
     try:
-        return c.orchestrator.launch_enterprise_intel(payload)
+        return c.orchestrator.launch_redteam_recon(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -135,14 +292,12 @@ async def api_launch_auth_posture(payload: AuthPostureRequest, request: Request)
 
 @router.get("/scans/auth-posture/policy")
 async def api_auth_posture_policy(request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    return c.orchestrator.auth_posture.get_module_policy_status()
+    return request.app.state.container.orchestrator.auth_posture.get_module_policy_status()
 
 
 @router.get("/tasks")
 async def api_list_tasks(request: Request, project_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
-    c = request.app.state.container
-    return c.task_engine.list_tasks(project_id=project_id, limit=limit)
+    return request.app.state.container.task_engine.list_tasks(project_id=project_id, limit=limit)
 
 
 @router.get("/tasks/stream")
@@ -160,8 +315,7 @@ async def api_stream_tasks(request: Request) -> StreamingResponse:
 
 @router.get("/tasks/{task_id}")
 async def api_get_task(task_id: str, request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    t = c.task_engine.get_task(task_id)
+    t = request.app.state.container.task_engine.get_task(task_id)
     if not t:
         raise HTTPException(status_code=404, detail="Task not found")
     return t
@@ -169,47 +323,37 @@ async def api_get_task(task_id: str, request: Request) -> Dict[str, Any]:
 
 @router.get("/tasks/{task_id}/logs")
 async def api_get_task_logs(task_id: str, request: Request, limit: int = 200) -> List[Dict[str, Any]]:
-    c = request.app.state.container
-    return c.task_engine.get_task_logs(task_id, limit=limit)
+    return request.app.state.container.task_engine.get_task_logs(task_id, limit=limit)
 
 
 @router.post("/tasks/{task_id}/pause")
 async def api_pause_task(task_id: str, request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    ok = c.task_engine.pause_task(task_id)
-    return {"task_id": task_id, "paused": ok}
+    return {"task_id": task_id, "paused": request.app.state.container.task_engine.pause_task(task_id)}
 
 
 @router.post("/tasks/{task_id}/resume")
 async def api_resume_task(task_id: str, request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    ok = c.task_engine.resume_task(task_id)
-    return {"task_id": task_id, "resumed": ok}
+    return {"task_id": task_id, "resumed": request.app.state.container.task_engine.resume_task(task_id)}
 
 
 @router.post("/tasks/{task_id}/cancel")
 async def api_cancel_task(task_id: str, request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    ok = await c.task_engine.cancel_task(task_id)
-    return {"task_id": task_id, "cancelled": ok}
+    return {"task_id": task_id, "cancelled": await request.app.state.container.task_engine.cancel_task(task_id)}
 
 
 @router.post("/tasks/global/pause")
 async def api_global_pause(request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    count = c.task_engine.global_pause()
+    count = request.app.state.container.task_engine.global_pause()
     return {"global_paused": True, "affected_tasks": count}
 
 
 @router.post("/tasks/global/resume")
 async def api_global_resume(request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    count = c.task_engine.global_resume()
+    count = request.app.state.container.task_engine.global_resume()
     return {"global_paused": False, "affected_tasks": count}
 
 
 @router.post("/tasks/global/emergency-stop")
 async def api_emergency_stop(request: Request) -> Dict[str, Any]:
-    c = request.app.state.container
-    count = await c.task_engine.emergency_stop()
+    count = await request.app.state.container.task_engine.emergency_stop()
     return {"emergency_stopped": True, "stopped_tasks": count}

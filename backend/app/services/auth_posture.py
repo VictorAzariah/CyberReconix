@@ -1,15 +1,14 @@
 """
-Authentication & Credential Security Posture Assessment Service.
+Authentication & Credential Security Posture Assessment Service for CyberReconix.
 
 Safety policy:
-- Automated password brute-forcing / credential guessing (Hydra, Medusa, PathPlunderer XML-RPC brute-force)
-  is intentionally NOT implemented or executed in AegisScope.
+- Automated password brute-forcing / credential guessing (Hydra, Medusa, authentication spraying,
+  and PathPlunderer XML-RPC brute-force) is intentionally NOT implemented or executed.
 - Instead, this module performs non-intrusive defensive posture auditing:
   * XML-RPC endpoint exposure & configuration checks (/xmlrpc.php)
   * Cleartext HTTP Basic authentication exposure
   * HTTPS enforcement on authentication endpoints
   * Session cookie security attributes (HttpOnly, Secure, SameSite)
-  * Explicit tracking indicating zero automated credential-guessing runs were executed.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ class AuthPostureService:
             "hydra_medusa_execution_supported": False,
             "policy_notice": (
                 "Automated password brute-forcing (Hydra, Medusa, and XML-RPC credential guessing) "
-                "is disabled by AegisScope safety policy. Only non-intrusive authentication configuration "
+                "is disabled by CyberReconix safety policy. Only non-intrusive authentication configuration "
                 "and XML-RPC endpoint posture checks are permitted."
             ),
             "performed_credential_tests": 0,
@@ -71,7 +70,7 @@ class AuthPostureService:
                     "recommended_fix": "Enforce HTTPS with HSTS before serving any authentication challenge.",
                 })
 
-            if parsed.scheme == "http" and any(kw in resp.text.lower() for kw in ('type="password"', "name=\"password\"", "login")):
+            if parsed.scheme == "http" and any(kw in resp.text.lower() for kw in ('type="password"', 'name="password"', "login")):
                 findings.append({
                     "title": "Authentication Form Served Over Cleartext HTTP",
                     "severity": "high",

@@ -1,0 +1,8 @@
+Apache-2.0 Attribution & Modification Notice:
+
+This directory bundles PathPlunderer v4.3 by Victor Azariah
+(https://github.com/VictorAzariah/PathPlunderer) under the Apache License, Version 2.0.
+
+Modifications made for CyberReconix v1.0 safety compliance:
+- Removed credential brute-forcing (`modes/xmlrpc.py`) and parameter fuzzing (`modes/fuzz.py`) modules.
+- Disabled automatic 403 bypass (`bypass_403`), parameter mining (`param_mine`), and secret scraping (`extract_secrets`) in CyberReconix's internal PathPlunderer integration (`backend/app/adapters/path_discovery.py`).

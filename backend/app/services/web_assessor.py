@@ -1,6 +1,6 @@
 """
-Protocol-aware Web Service Detection, TLS Assessment, Security Header & Configuration Auditing.
-Does not assume web services only run on 80/443 and avoids aggressively HTTP-probing non-HTTP services.
+Protocol-aware Web Service Detection, TLS Assessment, Security Header, Dangerous HTTP Methods,
+CMS Passive Hygiene (WordPress/Drupal), and Burp Proxy support.
 """
 
 from __future__ import annotations
@@ -10,42 +10,20 @@ import datetime as dt
 import re
 import socket
 import ssl
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.adapters.web_tools import run_cms_passive_hygiene
 from app.core.rate_limiter import HostRateGovernor
 from app.core.task_engine import TaskContext
 
 NON_WEB_SERVICE_HINTS = {
-    "ssh",
-    "ftp",
-    "smtp",
-    "smtps",
-    "submission",
-    "imap",
-    "imaps",
-    "pop3",
-    "pop3s",
-    "mysql",
-    "postgresql",
-    "mssql",
-    "ms-sql-s",
-    "rdp",
-    "ms-wbt-server",
-    "smb",
-    "microsoft-ds",
-    "netbios-ssn",
-    "ldap",
-    "ldaps",
-    "vnc",
-    "redis",
-    "mongodb",
-    "dns",
-    "domain",
-    "ntp",
-    "snmp",
+    "ssh", "ftp", "smtp", "smtps", "submission", "imap", "imaps", "pop3", "pop3s",
+    "mysql", "postgresql", "mssql", "ms-sql-s", "rdp", "ms-wbt-server", "smb",
+    "microsoft-ds", "netbios-ssn", "ldap", "ldaps", "vnc", "redis", "mongodb",
+    "dns", "domain", "ntp", "snmp", "nfs",
 }
 
 SECURITY_HEADERS = {
@@ -66,6 +44,7 @@ TECH_SIGNATURES = [
     ("PHP", re.compile(r"php", re.I), "header:x-powered-by"),
     ("ASP.NET", re.compile(r"asp\.net", re.I), "header:x-powered-by"),
     ("WordPress", re.compile(r"wp-content|wp-includes|wordpress", re.I), "body"),
+    ("Drupal", re.compile(r"drupal", re.I), "body"),
     ("React", re.compile(r"react|__next|data-reactroot", re.I), "body"),
     ("Swagger / OpenAPI", re.compile(r"swagger-ui|openapi", re.I), "body"),
     ("Django", re.compile(r"csrfmiddlewaretoken", re.I), "body"),
@@ -73,7 +52,7 @@ TECH_SIGNATURES = [
 
 
 def inspect_tls_certificate(host: str, port: int, timeout_sec: float = 5.0) -> Dict[str, Any]:
-    """Perform protocol-aware TLS handshake and extract certificate + cipher metadata."""
+    """Perform TLS handshake and check protocol version, cipher, expiry, and hostname match."""
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
@@ -83,7 +62,6 @@ def inspect_tls_certificate(host: str, port: int, timeout_sec: float = 5.0) -> D
                 cert_der = ssock.getpeercert(binary_form=True)
                 cipher = ssock.cipher()
                 tls_version = ssock.version()
-                # Also attempt verified parse via temporary context or getpeercert when possible
                 info: Dict[str, Any] = {
                     "tls_supported": True,
                     "tls_version": tls_version or "",
@@ -97,7 +75,6 @@ def inspect_tls_certificate(host: str, port: int, timeout_sec: float = 5.0) -> D
                     "expired": False,
                     "days_remaining": None,
                 }
-        # Attempt strict verification for expiry / trust status
         strict_ctx = ssl.create_default_context()
         try:
             with socket.create_connection((host, port), timeout=timeout_sec) as sock2:
@@ -123,9 +100,7 @@ def inspect_tls_certificate(host: str, port: int, timeout_sec: float = 5.0) -> D
 
 
 class WebAssessor:
-    """
-    Protocol-aware web service identifier and defensive configuration auditor.
-    """
+    """Protocol-aware web service detector and configuration auditor."""
 
     def __init__(self, rate_governor: HostRateGovernor) -> None:
         self.rate_governor = rate_governor
@@ -138,15 +113,10 @@ class WebAssessor:
         known_service: str = "",
         timeout_sec: float = 6.0,
     ) -> Optional[Dict[str, Any]]:
-        """
-        Safely check whether an open TCP port speaks HTTP or HTTPS.
-        Skips ports explicitly identified by service enum as unrelated binary protocols (SSH/MySQL/SMB/etc.).
-        """
         svc_l = (known_service or "").lower().strip()
         if svc_l and svc_l in NON_WEB_SERVICE_HINTS and "http" not in svc_l:
             return None
 
-        # Check TLS first on 443/8443/9443 or ssl-tagged services; otherwise test HTTP and TLS gently
         tls_first = port in (443, 8443, 9443, 4443) or "https" in svc_l or "ssl" in svc_l
         schemes = ["https", "http"] if tls_first else ["http", "https"]
 
@@ -185,16 +155,8 @@ class WebAssessor:
         *,
         rate_limit_rps: float = 2.0,
         timeout_sec: float = 10.0,
+        proxy_url: str = "",
     ) -> Dict[str, Any]:
-        """
-        Perform comprehensive, non-intrusive web configuration & security posture assessment:
-        - Redirect chain
-        - TLS & certificate assessment (for HTTPS)
-        - Technology & server banner fingerprinting
-        - Security headers, CORS, cookie flags
-        - robots.txt, sitemap.xml, /.well-known/security.txt
-        - Index listing / debug / public documentation / config exposure checks
-        """
         parsed = urlparse(url)
         host = parsed.hostname or ""
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -218,6 +180,17 @@ class WebAssessor:
                         "description": f"The HTTPS endpoint negotiated deprecated protocol {ver}.",
                         "recommended_fix": "Disable TLS 1.0/1.1 and SSLv3; enforce TLS 1.2 and TLS 1.3 only.",
                     })
+                if tls_info.get("cipher_bits") and int(tls_info["cipher_bits"]) < 128:
+                    findings.append({
+                        "title": f"Weak TLS Cipher Negotiated ({tls_info.get('cipher')})",
+                        "severity": "medium",
+                        "confidence": "high",
+                        "cwe": "CWE-326",
+                        "affected_endpoint": url,
+                        "evidence": f"Cipher={tls_info.get('cipher')} ({tls_info.get('cipher_bits')} bits)",
+                        "description": "TLS endpoint negotiated a weak cipher suite (<128 bits).",
+                        "recommended_fix": "Configure modern AEAD ciphers (AES-GCM, ChaCha20-Poly1305).",
+                    })
                 if tls_info.get("expired"):
                     findings.append({
                         "title": "Expired TLS Certificate",
@@ -231,17 +204,21 @@ class WebAssessor:
                     })
                 elif not tls_info.get("verified") and tls_info.get("verification_error"):
                     findings.append({
-                        "title": "Untrusted or Mismatched TLS Certificate",
+                        "title": "Untrusted or Hostname-Mismatched TLS Certificate",
                         "severity": "medium",
                         "confidence": "high",
                         "cwe": "CWE-295",
                         "affected_endpoint": url,
                         "evidence": str(tls_info.get("verification_error")),
-                        "description": "TLS certificate validation failed against the standard trust store.",
-                        "recommended_fix": "Deploy a valid CA-signed certificate matching the endpoint hostname.",
+                        "description": "TLS certificate failed validation or hostname verification.",
+                        "recommended_fix": "Deploy a valid CA-signed certificate matching the endpoint SAN.",
                     })
 
-        async with httpx.AsyncClient(verify=False, follow_redirects=True, timeout=timeout_sec) as client:
+        client_kwargs: Dict[str, Any] = {"verify": False, "follow_redirects": True, "timeout": timeout_sec}
+        if proxy_url:
+            client_kwargs["proxy"] = proxy_url
+
+        async with httpx.AsyncClient(**client_kwargs) as client:
             async with self.rate_governor.throttle(host, per_host_rps=rate_limit_rps):
                 resp = await client.get(url)
 
@@ -249,7 +226,19 @@ class WebAssessor:
             body_sample = resp.text[:50000] if resp.text else ""
             redirect_chain = [str(r.url) for r in resp.history] + [str(resp.url)]
 
-            # Technology fingerprinting
+            # Check HTTP -> HTTPS redirect posture when tested over HTTP
+            if parsed.scheme == "http" and urlparse(str(resp.url)).scheme != "https":
+                findings.append({
+                    "title": "Cleartext HTTP Endpoint Does Not Redirect to HTTPS",
+                    "severity": "medium",
+                    "confidence": "high",
+                    "cwe": "CWE-319",
+                    "affected_endpoint": url,
+                    "evidence": f"GET {url} remained on HTTP ({resp.url}, status={resp.status_code}).",
+                    "description": "The HTTP endpoint serves content without redirecting users to HTTPS.",
+                    "recommended_fix": "Configure permanent 301/308 redirects from HTTP to HTTPS and enable HSTS.",
+                })
+
             server_hdr = headers_lower.get("server", "")
             powered_hdr = headers_lower.get("x-powered-by", "")
             for tech_name, regex, source in TECH_SIGNATURES:
@@ -257,11 +246,9 @@ class WebAssessor:
                 if hay and regex.search(hay) and tech_name not in technologies:
                     technologies.append(tech_name)
 
-            # Reverse proxy / CDN indicators
             if any(h in headers_lower for h in ("via", "x-forwarded-for", "cf-ray", "x-cache")):
                 technologies.append("Reverse Proxy / CDN")
 
-            # Server banner disclosure
             if server_hdr and any(ch.isdigit() for ch in server_hdr):
                 findings.append({
                     "title": "Detailed Server Version Banner Exposed",
@@ -270,8 +257,8 @@ class WebAssessor:
                     "cwe": "CWE-200",
                     "affected_endpoint": str(resp.url),
                     "evidence": f"Server: {server_hdr}",
-                    "description": "The HTTP response discloses specific server software and version details.",
-                    "recommended_fix": "Configure the web server or reverse proxy to suppress detailed version banners.",
+                    "description": "HTTP response discloses specific server software and version details.",
+                    "recommended_fix": "Suppress detailed version tokens in server configuration.",
                 })
             if powered_hdr:
                 findings.append({
@@ -281,11 +268,10 @@ class WebAssessor:
                     "cwe": "CWE-200",
                     "affected_endpoint": str(resp.url),
                     "evidence": f"X-Powered-By: {powered_hdr}",
-                    "description": "The application exposes backend framework/runtime information via X-Powered-By.",
-                    "recommended_fix": "Remove or suppress the X-Powered-By response header.",
+                    "description": "Application exposes backend framework/runtime information via X-Powered-By.",
+                    "recommended_fix": "Remove the X-Powered-By header from responses.",
                 })
 
-            # Missing security headers
             for hdr, (title, sev, cwe, fix) in SECURITY_HEADERS.items():
                 if hdr == "strict-transport-security" and urlparse(str(resp.url)).scheme != "https":
                     continue
@@ -297,11 +283,31 @@ class WebAssessor:
                         "cwe": cwe,
                         "affected_endpoint": str(resp.url),
                         "evidence": f"Response from {resp.url} omitted header '{hdr}'.",
-                        "description": f"The security header '{hdr}' was not present in the HTTP response.",
+                        "description": f"The security header '{hdr}' was absent.",
                         "recommended_fix": fix,
                     })
 
-            # CORS misconfiguration check (send benign Origin header)
+            # Dangerous HTTP methods check (OPTIONS)
+            try:
+                async with self.rate_governor.throttle(host, per_host_rps=rate_limit_rps):
+                    opt_resp = await client.options(str(resp.url))
+                allow_hdr = opt_resp.headers.get("allow", "")
+                dangerous = [m for m in ("TRACE", "PUT", "DELETE", "CONNECT") if m in allow_hdr.upper()]
+                if dangerous:
+                    findings.append({
+                        "title": f"Potentially Dangerous HTTP Methods Advertised ({', '.join(dangerous)})",
+                        "severity": "low",
+                        "confidence": "medium",
+                        "cwe": "CWE-749",
+                        "affected_endpoint": str(resp.url),
+                        "evidence": f"OPTIONS Allow: {allow_hdr}",
+                        "description": f"Server advertised potentially risky HTTP methods: {', '.join(dangerous)}.",
+                        "recommended_fix": "Restrict allowed HTTP methods to only those explicitly required (e.g. GET, POST, HEAD).",
+                    })
+            except httpx.HTTPError:
+                pass
+
+            # CORS misconfiguration check
             try:
                 async with self.rate_governor.throttle(host, per_host_rps=rate_limit_rps):
                     cors_resp = await client.get(str(resp.url), headers={"Origin": "https://untrusted-origin.example"})
@@ -315,8 +321,8 @@ class WebAssessor:
                         "cwe": "CWE-942",
                         "affected_endpoint": str(resp.url),
                         "evidence": f"Access-Control-Allow-Origin: {acao}; Access-Control-Allow-Credentials: {acac}",
-                        "description": "The endpoint reflects arbitrary Origin values alongside Access-Control-Allow-Credentials: true.",
-                        "recommended_fix": "Validate Origin against a strict allowlist of trusted origins.",
+                        "description": "Endpoint reflects arbitrary Origin values with Access-Control-Allow-Credentials: true.",
+                        "recommended_fix": "Enforce a strict origin allowlist before setting CORS headers.",
                     })
                 elif acao == "*" and acac == "true":
                     findings.append({
@@ -326,13 +332,13 @@ class WebAssessor:
                         "cwe": "CWE-942",
                         "affected_endpoint": str(resp.url),
                         "evidence": f"Access-Control-Allow-Origin: *; Access-Control-Allow-Credentials: {acac}",
-                        "description": "The endpoint advertises wildcard CORS together with credentials support.",
-                        "recommended_fix": "Avoid wildcard origins for credentialed endpoints; enforce explicit origin allowlists.",
+                        "description": "Wildcard CORS combined with credentials flag.",
+                        "recommended_fix": "Avoid wildcard origins for credentialed endpoints.",
                     })
             except httpx.HTTPError:
                 pass
 
-            # Cookie security flags
+            # Cookie security attributes
             for cookie_hdr in resp.headers.get_list("set-cookie"):
                 low_c = cookie_hdr.lower()
                 cname = cookie_hdr.split("=", 1)[0].strip()
@@ -355,7 +361,6 @@ class WebAssessor:
                         "recommended_fix": "Set Secure, HttpOnly, and SameSite=Lax/Strict attributes on sensitive cookies.",
                     })
 
-            # Directory listing & verbose stack trace / debug check
             if re.search(r"<title>\s*Index of\s*/", body_sample, re.I):
                 findings.append({
                     "title": "Directory Indexing Enabled",
@@ -364,7 +369,7 @@ class WebAssessor:
                     "cwe": "CWE-548",
                     "affected_endpoint": str(resp.url),
                     "evidence": "Response body contains 'Index of /' directory listing.",
-                    "description": "The web server exposes a browsable directory index listing.",
+                    "description": "Web server exposes a browsable directory index listing.",
                     "recommended_fix": "Disable directory auto-indexing in web server configuration.",
                 })
 
@@ -376,23 +381,18 @@ class WebAssessor:
                     "cwe": "CWE-209",
                     "affected_endpoint": str(resp.url),
                     "evidence": "Detected stack trace or framework debug signature in HTTP response.",
-                    "description": "The application exposes internal error details or debug mode output.",
+                    "description": "Application exposes internal error details or debug mode output.",
                     "recommended_fix": "Disable debug mode in production and serve generic error pages.",
                 })
 
-            # Metadata endpoints: robots.txt, sitemap.xml, security.txt, swagger/openapi, .env/.git check
+            # Passive CMS (WordPress / Drupal) configuration hygiene
+            cms_findings = await run_cms_passive_hygiene(str(resp.url), client)
+            findings.extend(cms_findings)
+
+            # Metadata endpoints
             base_root = f"{urlparse(str(resp.url)).scheme}://{urlparse(str(resp.url)).netloc}/"
             meta_results: Dict[str, Any] = {}
-            meta_checks = [
-                ("robots.txt", False),
-                ("sitemap.xml", False),
-                (".well-known/security.txt", False),
-                ("swagger.json", True),
-                ("openapi.json", True),
-                (".git/HEAD", True),
-                (".env", True),
-            ]
-            for rel_path, is_sensitive in meta_checks:
+            for rel_path in ("robots.txt", "sitemap.xml", ".well-known/security.txt", "swagger.json", "openapi.json", ".git/HEAD", ".env"):
                 if ctx:
                     await ctx.checkpoint()
                 target_m = urljoin(base_root, rel_path)
@@ -409,9 +409,9 @@ class WebAssessor:
                                 "confidence": "high",
                                 "cwe": "CWE-538",
                                 "affected_endpoint": target_m,
-                                "evidence": f"HTTP 200 containing Git ref pointer: {txt.splitlines()[0][:80]}",
-                                "description": "The .git metadata directory is publicly accessible over HTTP.",
-                                "recommended_fix": "Deny public HTTP access to .git directories and remove VCS metadata from web roots.",
+                                "evidence": f"HTTP 200 Git ref pointer: {txt.splitlines()[0][:80]}",
+                                "description": ".git metadata directory is publicly accessible over HTTP.",
+                                "recommended_fix": "Deny public HTTP access to .git directories.",
                             })
                         elif rel_path == ".env" and "=" in txt and "<html" not in txt.lower():
                             findings.append({
@@ -422,7 +422,7 @@ class WebAssessor:
                                 "affected_endpoint": target_m,
                                 "evidence": f"HTTP 200 key-value configuration detected at {target_m} ({len(mresp.content)} bytes).",
                                 "description": "Environment configuration file (.env) appears directly served by the web server.",
-                                "recommended_fix": "Block access to dotfiles in web server rules and rotate any exposed configuration values.",
+                                "recommended_fix": "Block access to dotfiles and rotate exposed configuration values.",
                             })
                         elif rel_path in ("swagger.json", "openapi.json") and ("openapi" in txt or "swagger" in txt):
                             findings.append({
@@ -432,8 +432,8 @@ class WebAssessor:
                                 "cwe": "CWE-200",
                                 "affected_endpoint": target_m,
                                 "evidence": f"HTTP 200 API specification detected at {target_m}",
-                                "description": "API documentation/schema is publicly accessible. Verify whether exposure is intentional.",
-                                "recommended_fix": "Restrict internal API schemas to authenticated environments if not intended for public consumers.",
+                                "description": "API documentation/schema is publicly accessible.",
+                                "recommended_fix": "Restrict internal API schemas to authenticated environments if unintended.",
                             })
                 except httpx.HTTPError:
                     meta_results[rel_path] = None

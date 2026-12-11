@@ -1,0 +1,403 @@
+<div align="center">
+
+```
+███████╗███╗   ██╗██████╗ ██████╗  ██████╗ ██╗███╗   ██╗████████╗ ██████╗  █████╗ ██╗      █████╗ ██╗  ██╗██╗   ██╗
+██╔════╝████╗  ██║██╔══██╗██╔══██╗██╔═══██╗██║████╗  ██║╚══██╔══╝██╔════╝ ██╔══██╗██║     ██╔══██╗╚██╗██╔╝╚██╗ ██╔╝
+█████╗  ██╔██╗ ██║██║  ██║██████╔╝██║   ██║██║██╔██╗ ██║   ██║   ██║  ███╗███████║██║     ███████║ ╚███╔╝  ╚████╔╝
+██╔══╝  ██║╚████║██║  ██║██╔═══╝ ██║   ██║██║██║╚████║   ██║   ██║   ██║██╔══██║██║     ██╔══██║ ██╔██╗   ╚██╔╝
+███████╗██║ ╚███║██████╔╝██║      ╚██████╔╝██║██║ ╚███║   ██║   ╚██████╔╝██║  ██║███████╗██║  ██║██╔╝ ██╗   ██║
+╚══════╝╚═╝  ╚══╝╚═════╝ ╚═╝       ╚═════╝ ╚═╝╚═╝  ╚══╝   ╚═╝    ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝
+```
+
+**Cross-platform subdomain and endpoint discovery for authorized penetration testers and bug bounty hunters**
+
+[![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/Version-4.2.0-orange?style=flat-square)](CHANGELOG.md)
+
+</div>
+
+---
+
+## 1. Introduction
+
+**EndpointGalaxy** (CLI: `endpointgalaxy` / `endpoint-galaxy` / `endpoint_galaxy.py`) is a cross-platform, multi-phase subdomain and endpoint discovery engine designed for authorized security assessments, penetration testing, and bug bounty reconnaissance.
+
+It combines **15+ passive intelligence sources**, organization-name discovery, multi-resolver DNS verification, wildcard DNS detection, active DNS techniques, historical archive mining, and live HTTP probing into one resilient pipeline.
+
+---
+
+## 2. Features
+
+### Subdomain Discovery & Validation Engine
+| Phase | Technique | Sources & Capabilities |
+|---|---|---|
+| 1 | CLI tools | `amass` (passive/active), `subfinder`, `assetfinder`, `findomain` |
+| 2 | Free passive APIs | `crt.sh`, `HackerTarget`, `CertSpotter`, `RapidDNS`, `BufferOver`, `ThreatMiner`, `ThreatCrowd`, `AlienVault OTX`, `LeakIX` |
+| 3 | API-key sources | `Shodan`, `SecurityTrails`, `VirusTotal v3`, `FullHunt`, `BinaryEdge`, `Censys`, `Chaos`, `ZoomEye` |
+| 4 | Company discovery | `crt.sh/org`, `ViewDNS Reverse WHOIS`, `Shodan org`, `Censys org`, `theHarvester` |
+| 5 | Active techniques | Zone transfer (`AXFR`), multi-probe wildcard detection, DNS brute-force (`puredns`/`shuffledns`/`massdns`/Python fallback) |
+| 6 | ASN enrichment | `ipinfo` lookup + `amass` ASN enumeration |
+| 7 | Permutations | `dnsgen` / `altdns` / bounded Python permutation engine |
+| 8 | Verification | Multi-resolver DNS (`A`/`AAAA`/`CNAME`, `SERVFAIL` fallback) + optional `dnsx` pass |
+
+### Validation & Result Quality
+- **Multi-stage validation**: syntax checks, trailing-dot normalization, IDNA punycode handling, Public Suffix List validation (`tldextract`), and strict label-boundary scope enforcement.
+- **Noise rejection**: rejects URLs, paths, query strings, IPv4/IPv6 addresses, emails/userinfo, and malformed wildcards before results enter reports.
+- **Wildcard DNS resilience**: probes random cryptographic labels across `A`, `AAAA`, and `CNAME` records (including sub-zones and rotating IPs).
+- **Transparent categories**: cleanly separates valid DNS-resolved domains, unresolved valid domains, potential wildcards, and rejected candidates.
+- **Machine-readable output**: optional `--json` (`report.json`) and `subdomains_detailed.tsv` with source attribution, DNS status, wildcard flags, `first_seen` timestamps, HTTP status, and confidence classification.
+
+### Endpoint Collection, Takeover Checks & Probing
+- **Wayback Machine** (`CDX` API with `resumeKey` pagination + `waybackurls`) in **both** individual domain mode and `--company` mode
+- **CommonCrawl** (dynamic latest `cdx-api` indices via `collinfo.json`, pagination, and custom `--cc-index`)
+- **AlienVault OTX** & **URLScan.io** (scope-prioritized)
+- **Crawlers**: `gau` / `getallurls`, `gospider`, `hakrawler` (with tagged/relative JS extraction), `katana`
+- **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
+- **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
+- **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
+- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 18 external binaries plus Common Crawl and Wayback APIs
+
+---
+
+## 3. Requirements
+
+- **Python**: 3.9 or higher (tested on 3.9–3.13)
+- **Operating Systems**: Windows 10 / 11, Kali Linux, Ubuntu, Debian, and other standard Linux distributions
+- **Python packages**: `httpx`, `tldextract`, `idna`, `colorama`, `dnspython`, `requests`
+- **Optional external tools**: `subfinder`, `amass`, `assetfinder`, `findomain`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `waybackurls`, `gau`, `gospider`, `hakrawler`, `katana`, `dnsgen`, `altdns`, `theHarvester`, `dig` (core scans run without any external tools installed)
+
+---
+
+## 4. Windows Installation
+
+### Method B: Install as a CLI command (recommended)
+
+```powershell
+git clone https://github.com/VictorAzariah/EndpointGalaxy.git
+cd EndpointGalaxy
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install .
+endpointgalaxy --help
+```
+
+> If the Python Launcher `py` is installed on your machine, `py -m pip install .` also works. The `endpointgalaxy` command is registered in your environment's `Scripts\` directory.
+
+### Method A: Direct execution without global install
+
+```powershell
+git clone https://github.com/VictorAzariah/EndpointGalaxy.git
+cd EndpointGalaxy
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python endpoint_galaxy.py --help
+```
+
+---
+
+## 5. Linux / Kali Installation
+
+### Method B: Install as a CLI command (recommended)
+
+```bash
+git clone https://github.com/VictorAzariah/EndpointGalaxy.git
+cd EndpointGalaxy
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install .
+endpointgalaxy --help
+```
+
+> Using a virtual environment avoids PEP 668 system Python restrictions without needing `--break-system-packages` or `sudo`.
+
+### Optional Go/OSINT External Tools (Debian/Ubuntu/Kali)
+
+```bash
+sudo bash install_endpointgalaxy.sh
+```
+
+See [INSTALL.md](INSTALL.md) for full Windows and Linux manual setup instructions.
+
+---
+
+## 6. Direct Execution Instructions
+
+Direct execution works directly from the repository without installing the package globally:
+
+```bash
+python endpoint_galaxy.py --help
+python endpoint_galaxy.py example.com
+python endpoint_galaxy.py example.com --mode both
+```
+
+---
+
+## 7. `setup.py` / `pip` Installation
+
+Once installed with `pip install .` (or legacy `python setup.py install`), run `endpointgalaxy` from **any directory**:
+
+```bash
+endpointgalaxy --help
+endpointgalaxy example.com --mode both
+```
+
+---
+
+## 8. Usage Examples
+
+```bash
+# Basic full scan (subdomains + endpoints)
+endpointgalaxy example.com
+
+# Full scan with company discovery and JSON report
+endpointgalaxy example.com --company "Acme Corp" --mode both --json
+
+# Subdomains only, fast passive pass (no brute-force or permutations)
+endpointgalaxy example.com --mode subdomains --no-bruteforce --no-permutations
+
+# Custom wordlist, custom resolvers, and external DNSX verification
+endpointgalaxy example.com --wordlist subdomains.txt --resolvers resolvers.txt --dnsx-verify
+
+# Probe all collected endpoints and save to custom directory
+endpointgalaxy example.com --mode both --alive -o ./results/example
+
+# Resume an interrupted scan safely from checkpoint
+endpointgalaxy example.com --resume -o ./results/example
+
+# With API keys
+endpointgalaxy example.com --company "Acme Corp" \
+    --shodan-key YOUR_KEY \
+    --securitytrails-key YOUR_KEY \
+    --virustotal-key YOUR_KEY \
+    --chaos-key YOUR_KEY \
+    --censys-id YOUR_ID --censys-secret YOUR_SECRET
+```
+
+---
+
+## 9. Complete CLI Options
+
+### 1. General Options
+| Option | Description |
+|---|---|
+| `domain` | Target root domain (e.g. `example.com`) |
+| `-h, --help` | Show help message and exit |
+| `--mode MODE` | Execution mode: `subdomains`, `endpoints`, or `both` (default: `both`) |
+| `-q, --quiet` | Suppress banner and non-essential output |
+| `--no-color` | Disable ANSI colors in terminal output |
+
+### 2. Target and Scope
+| Option | Description |
+|---|---|
+| `--strict-scope` | Exclude external company domains from final subdomain list |
+| `--include-unresolved` | Include unresolved passive subdomains in `subdomains.txt` |
+
+### 3. Subdomain Discovery
+| Option | Description |
+|---|---|
+| `--no-external-tools` | Skip all external CLI reconnaissance tools |
+| `--no-amass-passive` | Skip Amass passive enumeration |
+| `--no-amass-active` | Skip Amass active enumeration |
+| `--no-assetfinder` | Skip Assetfinder |
+| `--no-subfinder` | Skip Subfinder |
+| `--no-findomain` | Skip Findomain |
+| `--no-passive-apis` | Skip free passive API sources |
+
+### 4. Company and Organization Discovery
+| Option | Description |
+|---|---|
+| `--company NAME` | Organization name for reverse WHOIS, CT org, Shodan/Censys org |
+
+### 5. DNS Options
+| Option | Description |
+|---|---|
+| `--no-zone-transfer` | Skip DNS zone transfer (AXFR) checks |
+| `--no-bruteforce` | Skip DNS brute-force discovery |
+| `--wordlist PATH` | Custom wordlist merged with built-in 488-word list |
+| `--no-permutations` | Skip subdomain permutation scanning |
+| `--no-asn` | Skip ASN enrichment and Amass ASN enumeration |
+| `--no-takeover` | Skip non-destructive subdomain takeover checks |
+| `--dnsx-verify` | Run external DNSX verification pass |
+| `--no-dns-verify` | Skip built-in multi-resolver DNS verification |
+| `--resolvers PATH` | Custom DNS resolvers file (one IP per line) |
+
+### 6. Endpoint Discovery
+| Option | Description |
+|---|---|
+| `--otx-limit N` | Max URLs per target from AlienVault OTX (default: `200`) |
+| `--urlscan-limit N` | Max URLs per target from URLScan.io (default: `200`) |
+| `--cc-index ID` | Specific CommonCrawl index ID or CDX API URL |
+| `--no-robots` | Skip `robots.txt` and `sitemap.xml` parsing |
+| `--no-wayback` | Skip Wayback Machine CDX API collection |
+| `--no-commoncrawl` | Skip CommonCrawl index collection |
+
+### 7. HTTP Probing
+| Option | Description |
+|---|---|
+| `--alive` | Probe all in-scope endpoints for HTTP status codes |
+| `--no-http-probe` | Skip HTTP probing of hosts and sensitive URLs |
+
+### 8. API Configuration
+| Option | Environment Variable | Service |
+|---|---|---|
+| `--otx-key KEY` | `OTX_API_KEY` | AlienVault OTX |
+| `--urlscan-key KEY` | `URLSCAN_API_KEY` | URLScan.io |
+| `--shodan-key KEY` | `SHODAN_API_KEY` | Shodan |
+| `--securitytrails-key KEY` | `SECURITYTRAILS_API_KEY` | SecurityTrails |
+| `--virustotal-key KEY` | `VIRUSTOTAL_API_KEY` | VirusTotal v3 |
+| `--fullhunt-key KEY` | `FULLHUNT_API_KEY` | FullHunt.io |
+| `--binaryedge-key KEY` | `BINARYEDGE_API_KEY` | BinaryEdge |
+| `--chaos-key KEY` | `CHAOS_API_KEY` | ProjectDiscovery Chaos |
+| `--censys-id ID` | `CENSYS_API_ID` | Censys API ID |
+| `--censys-secret SECRET` | `CENSYS_API_SECRET` | Censys API Secret |
+| `--zoomeye-key KEY` | `ZOOMEYE_API_KEY` | ZoomEye |
+| `--leakix-key KEY` | `LEAKIX_API_KEY` | LeakIX |
+| `--ipinfo-token TOKEN` | `IPINFO_TOKEN` | IPinfo ASN lookup |
+
+### 9. Performance and Timeouts
+| Option | Description |
+|---|---|
+| `--threads N` | HTTP endpoint probe concurrency (default: `20`) |
+| `--domain-concurrency N` | Host HTTP probe concurrency (default: `10`) |
+| `--timeout SECS` | HTTP timeout in seconds (default: `12.0`) |
+| `--dns-timeout SECS` | DNS query timeout in seconds (default: `3.0`) |
+| `--retries N` | HTTP retry attempts on transient errors (default: `2`) |
+
+### 10. Output and Reporting
+| Option | Description |
+|---|---|
+| `-o, --output DIR` | Output directory (default: `./<domain>`) |
+| `--json` | Write structured JSON report (`report.json`) |
+| `--resume` | Resume an interrupted scan from `scan_state.json` |
+
+### 11. Update and Version
+| Option | Description |
+|---|---|
+| `--version` | Show installed version and exit |
+| `--check-update` | Check GitHub for newer stable releases |
+| `--update` | Safely update EndpointGalaxy from GitHub |
+| `--check-tools` | Verify external recon tools, versions, and archive APIs |
+| `--update-tools` | Safely update optional tools into managed directory |
+| `--preflight` | Validate configured API credentials safely and exit |
+| `--skip-preflight` | Skip API credential validation before scanning |
+| `--doctor` | Check dependencies, tools, API keys, and connectivity |
+
+### 12. Debugging
+| Option | Description |
+|---|---|
+| `-v, --verbose` | Enable verbose output |
+| `--debug` | Enable debug diagnostics (redacts API secrets) |
+| `--log-file PATH` | Write diagnostic logs to a file |
+| `--offline` | Skip live network checks during `--doctor`/`--check-tools`/`--preflight` |
+
+---
+
+## 10. API Key Configuration
+
+API keys are optional; free passive sources and built-in DNS/archive collection run without keys. Configure keys via environment variables or CLI flags (CLI flags take precedence):
+
+**Linux / macOS:**
+```bash
+export SHODAN_API_KEY="your_key"
+export SECURITYTRAILS_API_KEY="your_key"
+export VIRUSTOTAL_API_KEY="your_key"
+export CHAOS_API_KEY="your_key"
+```
+
+**Windows PowerShell:**
+```powershell
+$env:SHODAN_API_KEY = "your_key"
+$env:SECURITYTRAILS_API_KEY = "your_key"
+$env:VIRUSTOTAL_API_KEY = "your_key"
+```
+
+---
+
+## 11. External Tool Installation
+
+External tools are strictly optional. EndpointGalaxy detects available tools automatically and skips missing ones without errors. See [INSTALL.md](INSTALL.md) for Windows and Linux installation guides for ProjectDiscovery tools (`subfinder`, `dnsx`, `katana`), `amass`, `gau`, `waybackurls`, `findomain`, and wordlists.
+
+---
+
+## 12. Dependency Health, Tool Audit & API Preflight
+
+Run `--check-tools`, `--preflight`, or `--doctor` to audit external reconnaissance binaries, archive APIs, API credentials (values are always masked), Python packages, and DNS/API connectivity:
+
+```bash
+endpoint-galaxy --check-tools
+endpoint-galaxy --preflight
+endpointgalaxy --doctor
+endpointgalaxy --doctor --offline
+endpointgalaxy --doctor --json
+```
+
+---
+
+## 13. Updating the Tool
+
+EndpointGalaxy safely updates from `https://github.com/VictorAzariah/EndpointGalaxy`:
+
+```bash
+# Check if a newer stable release is available
+endpointgalaxy --check-update
+
+# Update safely (supports Git checkouts and pip installations)
+endpointgalaxy --update
+```
+
+- **Git checkout**: verifies remote URL and clean working tree, fast-forwards safely (`--ff-only`), never discards uncommitted changes, syncs requirements, and verifies the updated version.
+- **pip installation**: queries the latest stable GitHub release and upgrades via the active Python interpreter (`sys.executable -m pip`), verifying the resulting version. On Windows, if the running `endpointgalaxy.exe` wrapper is locked by the OS while an update is available, `--update` safely aborts before touching files and prints the exact `python -m endpointgalaxy --update` command.
+- **Source archive (without `.git`)**: detects missing Git metadata and prints safe clone/pip recovery commands without overwriting files.
+
+---
+
+## 14. Troubleshooting
+
+- **`ModuleNotFoundError` when running directly**: activate your virtual environment and run `python -m pip install -r requirements.txt` (or `python -m pip install .`).
+- **Missing external binaries**: run `endpointgalaxy --doctor` to see which optional tools are missing from `PATH`.
+- **DNS rate-limits or timeouts**: pass a custom resolvers file via `--resolvers resolvers.txt` and tune `--dns-timeout`.
+- **Windows PATH does not recognize `endpointgalaxy`**: ensure your Python/venv `Scripts\` directory is active (`.\.venv\Scripts\Activate.ps1`) or invoke `python -m endpointgalaxy --help`.
+
+---
+
+## 15. Output Structure
+
+All scan outputs are written atomically inside `./<domain>/` (or the directory passed to `-o/--output`):
+
+```text
+example.com/
+├── subdomains.txt            # Validated, DNS-resolved subdomains (or +unresolved with --include-unresolved)
+├── validated_subdomains.txt  # Strictly valid and DNS-resolved non-wildcard subdomains
+├── unresolved_subdomains.txt # Syntactically valid subdomains not currently resolving
+├── wildcard_subdomains.txt   # Potential wildcard DNS matches
+├── rejected_candidates.txt   # Invalid, malformed, or out-of-scope entries with reasons
+├── subdomains_detailed.tsv   # Tab-separated metadata (status, wildcard, confidence, first_seen, IPs)
+├── domains.txt               # Probed host HTTP status codes (or timeout/tls/resolve status)
+├── takeover_findings.txt     # Confidence-scored subdomain takeover candidates (when detected)
+├── all_endpoints.txt         # Deduplicated in-scope URLs
+├── company_endpoints.txt     # Verified company-domain endpoints (with --company)
+├── endpoints_detailed.tsv    # Tab-separated endpoint URLs, sources, first_seen, HTTP status
+├── excluded_endpoints.txt    # Filtered out-of-scope URLs
+├── sensitive_files.txt       # Context-scored sensitive URLs with category, score, and HTTP status
+├── alive_endpoints.txt       # HTTP status codes for all endpoints (with --alive)
+├── report.json               # Full structured JSON report (with --json)
+└── scan_state.json           # Phase checkpoint used by --resume
+```
+
+---
+
+## 16. Legal Disclaimer
+
+> **EndpointGalaxy is intended exclusively for authorized security testing, penetration testing, and defensive research.**
+> Only scan domains and infrastructure you own or have explicit written authorization to test.
+> Unauthorized reconnaissance or scanning may violate applicable laws.
+> The authors and contributors assume no liability for misuse.
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

@@ -13,20 +13,31 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { Activity, AlertTriangle, FolderKanban, Globe, Network, Server, ShieldAlert } from 'lucide-react'
+import {
+  Activity,
+  CheckCircle2,
+  Container,
+  DownloadCloud,
+  FolderKanban,
+  Globe,
+  PlayCircle,
+  ShieldAlert,
+  Wrench,
+  XCircle,
+} from 'lucide-react'
 import { api } from '../api/client'
-import { TaskStatusBadge } from '../components/Badges'
+import { SeverityBadge, TaskStatusBadge } from '../components/Badges'
 import type { OverviewData } from '../types'
 
 const SEV_COLORS: Record<string, string> = {
   critical: '#ef4444',
   high: '#f97316',
-  medium: '#eab308',
-  low: '#38bdf8',
-  informational: '#64748b',
+  medium: '#f59e0b',
+  low: '#22d3ee',
+  informational: '#71717a',
 }
 
-const PIE_COLORS = ['#38bdf8', '#818cf8', '#2dd4bf', '#fbbf24', '#a78bfa', '#34d399']
+const PIE_COLORS = ['#22d3ee', '#a78bfa', '#10b981', '#e879f9', '#f59e0b', '#34d399']
 
 export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const [data, setData] = useState<OverviewData | null>(null)
@@ -49,87 +60,150 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
   }, [])
 
   if (err) {
-    return <div className="p-4 rounded border border-red-800 bg-red-950/40 text-red-300 text-sm">Failed to load overview: {err}</div>
+    return <div className="p-4 rounded border border-red-800 bg-red-950/50 text-red-300 text-sm">Failed to load dashboard: {err}</div>
   }
   if (!data) {
-    return <div className="text-slate-400 text-sm">Loading dashboard metrics...</div>
+    return <div className="text-zinc-400 text-sm">Loading CyberReconix telemetry...</div>
   }
 
   const k = data.kpis
   const primaryCards = [
-    { label: 'Projects', val: k.total_projects, icon: FolderKanban, color: 'text-sky-400' },
-    { label: 'Total Assets', val: k.total_assets, icon: Globe, color: 'text-indigo-400' },
-    { label: 'IPs Assessed', val: k.ips_assessed, icon: Server, color: 'text-teal-400' },
-    { label: 'Domains & Subs', val: k.domains_discovered, icon: Network, color: 'text-violet-400' },
-    { label: 'Open Ports', val: k.open_ports, icon: Activity, color: 'text-amber-400' },
-    { label: 'Web Servers', val: k.web_servers, icon: Globe, color: 'text-emerald-400' },
-    { label: 'Total Findings', val: k.total_findings, icon: ShieldAlert, color: 'text-rose-400' },
-    { label: 'Active Tasks', val: k.active_tasks_count, icon: AlertTriangle, color: 'text-cyan-400' },
+    { label: 'Total Projects', val: k.total_projects, icon: FolderKanban, color: 'text-cyan-400' },
+    { label: 'Total Assets', val: k.total_assets, icon: Globe, color: 'text-emerald-400' },
+    { label: 'Total Scans', val: k.total_scans, icon: PlayCircle, color: 'text-violet-400' },
+    { label: 'Running Scans', val: k.running_jobs, icon: Activity, color: 'text-cyan-400' },
+    { label: 'Completed Scans', val: k.completed_jobs, icon: CheckCircle2, color: 'text-emerald-400' },
+    { label: 'Failed Scans', val: k.failed_jobs, icon: XCircle, color: 'text-red-400' },
+    { label: 'Open Ports', val: k.open_ports, icon: ShieldAlert, color: 'text-amber-400' },
+    { label: 'Total Findings', val: k.total_findings, icon: ShieldAlert, color: 'text-fuchsia-400' },
   ]
 
   const sevPills = [
-    { label: 'Critical', val: k.critical_findings, cls: 'border-red-800/70 bg-red-950/50 text-red-300' },
-    { label: 'High', val: k.high_findings, cls: 'border-orange-800/70 bg-orange-950/50 text-orange-300' },
-    { label: 'Medium', val: k.medium_findings, cls: 'border-amber-800/70 bg-amber-950/50 text-amber-300' },
-    { label: 'Low', val: k.low_findings, cls: 'border-sky-800/70 bg-sky-950/50 text-sky-300' },
-    { label: 'Informational', val: k.informational_findings, cls: 'border-slate-700 bg-slate-900 text-slate-300' },
+    { label: 'Critical', val: k.critical_findings, cls: 'border-red-800/80 bg-red-950/40 text-red-400' },
+    { label: 'High', val: k.high_findings, cls: 'border-orange-800/80 bg-orange-950/40 text-orange-400' },
+    { label: 'Medium', val: k.medium_findings, cls: 'border-amber-800/80 bg-amber-950/40 text-amber-400' },
+    { label: 'Low', val: k.low_findings, cls: 'border-cyan-800/80 bg-cyan-950/40 text-cyan-300' },
+    { label: 'Informational', val: k.informational_findings, cls: 'border-zinc-800 bg-[#0A0A0A] text-zinc-400' },
   ]
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-100">Security Posture Overview</h1>
-          <p className="text-xs text-slate-400">Unified attack surface telemetry across authorized assessment projects.</p>
+          <h1 className="text-xl font-semibold text-zinc-100">Security Operations Dashboard</h1>
+          <p className="text-xs text-zinc-400">Real-time attack surface inventory, job execution telemetry, tool health, and evidence-backed risk posture.</p>
         </div>
-        <button
-          onClick={() => onNavigate('new-scan')}
-          className="px-3.5 py-2 rounded-md bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition"
-        >
-          + Launch Assessment
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => onNavigate('network')}
+            className="px-3.5 py-2 rounded bg-cyan-500 hover:bg-cyan-400 text-xs font-semibold text-black transition"
+          >
+            + Launch Network Scan
+          </button>
+          <button
+            onClick={() => onNavigate('web')}
+            className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-800 text-xs font-medium text-emerald-400 transition"
+          >
+            + Web Assessment
+          </button>
+        </div>
       </div>
 
-      {/* Primary KPI Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
+      {/* Primary KPIs */}
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         {primaryCards.map((c) => {
           const Icon = c.icon
           return (
-            <div key={c.label} className="bg-[#0b1222] border border-slate-800 rounded-lg p-3.5">
-              <div className="flex items-center justify-between text-slate-400 text-[11px] uppercase tracking-wider">
-                <span>{c.label}</span>
-                <Icon className={`w-4 h-4 ${c.color}`} />
+            <div key={c.label} className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-3.5 hover:border-zinc-700 transition">
+              <div className="flex items-center justify-between text-zinc-400 text-[11px] uppercase tracking-wider gap-1">
+                <span className="leading-tight">{c.label}</span>
+                <Icon className={`w-4 h-4 shrink-0 ${c.color}`} />
               </div>
-              <div className="mt-2 text-2xl font-bold text-slate-100">{c.val}</div>
+              <div className="mt-2 text-2xl font-bold text-zinc-100">{c.val}</div>
             </div>
           )
         })}
       </div>
 
-      {/* Severity Breakdown Strip */}
+      {/* Severity Breakdown */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {sevPills.map((s) => (
-          <div key={s.label} className={`rounded-lg border px-3 py-2.5 flex items-center justify-between gap-2 min-w-0 ${s.cls}`}>
-            <span className="text-[11px] font-medium uppercase truncate">{s.label}</span>
+          <div key={s.label} className={`rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0 ${s.cls}`}>
+            <span className="text-[11px] font-semibold uppercase tracking-wider truncate">{s.label}</span>
             <span className="text-lg font-bold shrink-0">{s.val}</span>
           </div>
         ))}
       </div>
 
-      {/* Charts Grid */}
+      {/* Infrastructure Health Summary Row (Tool Health, Docker Health, Latest Updates) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div
+          onClick={() => onNavigate('tools')}
+          className="cursor-pointer bg-[#0A0A0A] border border-zinc-800/90 hover:border-cyan-700/60 rounded-lg p-4 flex items-center justify-between transition"
+        >
+          <div>
+            <div className="text-xs text-zinc-400">Tool Health &amp; Wordlists</div>
+            <div className="text-base font-bold text-zinc-100 mt-1">
+              {data.tool_health ? `${data.tool_health.installed}/${data.tool_health.total} Active` : 'Inspect Tools'}
+            </div>
+            <div className="text-[11px] text-emerald-400 mt-0.5">
+              {data.tool_health ? `${data.tool_health.wordlists_count} bundled discovery wordlists` : 'Bundled engines online'}
+            </div>
+          </div>
+          <Wrench className="w-6 h-6 text-cyan-400" />
+        </div>
+
+        <div
+          onClick={() => onNavigate('tools')}
+          className="cursor-pointer bg-[#0A0A0A] border border-zinc-800/90 hover:border-violet-700/60 rounded-lg p-4 flex items-center justify-between transition"
+        >
+          <div>
+            <div className="text-xs text-zinc-400">Docker Infrastructure Health</div>
+            <div className="text-base font-bold text-zinc-100 mt-1">
+              {data.docker_health?.available
+                ? `${data.docker_health.containers_running}/${data.docker_health.containers_total} Running`
+                : 'Native Local Runtime'}
+            </div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">
+              {data.docker_health?.resources?.memory_used_gb !== undefined
+                ? `RAM: ${data.docker_health.resources.memory_used_gb}/${data.docker_health.resources.memory_total_gb} GB (${data.docker_health.resources.memory_percent}%)`
+                : 'Host telemetry active'}
+            </div>
+          </div>
+          <Container className={`w-6 h-6 ${data.docker_health?.available ? 'text-emerald-400' : 'text-violet-400'}`} />
+        </div>
+
+        <div
+          onClick={() => onNavigate('settings')}
+          className="cursor-pointer bg-[#0A0A0A] border border-zinc-800/90 hover:border-fuchsia-700/60 rounded-lg p-4 flex items-center justify-between transition"
+        >
+          <div>
+            <div className="text-xs text-zinc-400">Latest Updates &amp; Backups</div>
+            <div className="text-base font-bold text-zinc-100 mt-1">
+              v{data.latest_updates?.installed_version || '1.0.0'}
+            </div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">
+              {data.latest_updates?.repo || 'VictorAzariah/CyberReconix'} &bull; {data.latest_updates?.backups_count ?? 0} backup(s)
+            </div>
+          </div>
+          <DownloadCloud className="w-6 h-6 text-fuchsia-400" />
+        </div>
+      </div>
+
+      {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-4">
-          <h2 className="text-sm font-semibold text-slate-200 mb-3">Findings by Severity</h2>
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4">
+          <h2 className="text-sm font-semibold text-zinc-200 mb-3">Findings by Severity</h2>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.charts.findings_by_severity}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
-                <YAxis stroke="#94a3b8" fontSize={12} allowDecimals={false} />
-                <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#18181b" />
+                <XAxis dataKey="name" stroke="#71717a" fontSize={12} />
+                <YAxis stroke="#71717a" fontSize={12} allowDecimals={false} />
+                <Tooltip contentStyle={{ backgroundColor: '#101010', borderColor: '#27272a', fontSize: 12 }} />
                 <Bar dataKey="value" radius={[4, 4, 0, 0]}>
                   {data.charts.findings_by_severity.map((entry) => (
-                    <Cell key={entry.key} fill={SEV_COLORS[entry.key] || '#64748b'} />
+                    <Cell key={entry.key} fill={SEV_COLORS[entry.key] || '#22d3ee'} />
                   ))}
                 </Bar>
               </BarChart>
@@ -137,11 +211,11 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
           </div>
         </div>
 
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-4">
-          <h2 className="text-sm font-semibold text-slate-200 mb-3">Assets by Type</h2>
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4">
+          <h2 className="text-sm font-semibold text-zinc-200 mb-3">Assets by Type</h2>
           <div className="h-56">
             {data.charts.assets_by_type.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-xs text-slate-500">No assets discovered yet</div>
+              <div className="h-full flex items-center justify-center text-xs text-zinc-500">No discovered assets yet</div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -150,45 +224,45 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
                       <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }} />
+                  <Tooltip contentStyle={{ backgroundColor: '#101010', borderColor: '#27272a', fontSize: 12 }} />
                 </PieChart>
               </ResponsiveContainer>
             )}
           </div>
         </div>
 
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-4">
-          <h2 className="text-sm font-semibold text-slate-200 mb-3">Open Ports by Service</h2>
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4">
+          <h2 className="text-sm font-semibold text-zinc-200 mb-3">Open Ports by Service</h2>
           <div className="h-56">
             {data.charts.open_ports_by_service.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-xs text-slate-500">No open port records yet</div>
+              <div className="h-full flex items-center justify-center text-xs text-zinc-500">No open port records yet</div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.charts.open_ports_by_service}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
-                  <YAxis stroke="#94a3b8" fontSize={12} allowDecimals={false} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }} />
-                  <Bar dataKey="value" fill="#2dd4bf" radius={[4, 4, 0, 0]} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#18181b" />
+                  <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
+                  <YAxis stroke="#71717a" fontSize={12} allowDecimals={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#101010', borderColor: '#27272a', fontSize: 12 }} />
+                  <Bar dataKey="value" fill="#10b981" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             )}
           </div>
         </div>
 
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-4">
-          <h2 className="text-sm font-semibold text-slate-200 mb-3">Assessment History</h2>
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4">
+          <h2 className="text-sm font-semibold text-zinc-200 mb-3">Assessment History</h2>
           <div className="h-56">
             {data.charts.assessment_history.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-xs text-slate-500">No assessment runs completed yet</div>
+              <div className="h-full flex items-center justify-center text-xs text-zinc-500">No assessment runs completed yet</div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={data.charts.assessment_history}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="date" stroke="#94a3b8" fontSize={10} />
-                  <YAxis stroke="#94a3b8" fontSize={12} allowDecimals={false} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }} />
-                  <Area type="monotone" dataKey="findings" stroke="#38bdf8" fill="#0284c7" fillOpacity={0.25} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#18181b" />
+                  <XAxis dataKey="date" stroke="#71717a" fontSize={10} />
+                  <YAxis stroke="#71717a" fontSize={12} allowDecimals={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#101010', borderColor: '#27272a', fontSize: 12 }} />
+                  <Area type="monotone" dataKey="findings" stroke="#22d3ee" fill="#06b6d4" fillOpacity={0.2} />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -196,24 +270,22 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
         </div>
       </div>
 
-      {/* Active Tasks & Recent Assessments */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-4">
+      {/* Operational Lists */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-slate-200">Active Tasks</h2>
-            <button onClick={() => onNavigate('live-scanner')} className="text-xs text-sky-400 hover:underline">
-              Open Live Scanner →
-            </button>
+            <h2 className="text-sm font-semibold text-zinc-200">Active Tasks</h2>
+            <button onClick={() => onNavigate('live-scanner')} className="text-xs text-cyan-400 hover:underline">Live Scanner →</button>
           </div>
           {data.active_tasks.length === 0 ? (
-            <p className="text-xs text-slate-500">No tasks currently running.</p>
+            <p className="text-xs text-zinc-500">No active running scans.</p>
           ) : (
             <div className="space-y-2">
               {data.active_tasks.map((t) => (
-                <div key={t.id} className="bg-[#070c18] border border-slate-800 rounded p-2.5 flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-medium text-slate-200">{t.operation}</div>
-                    <div className="text-slate-400">{t.target} &bull; {t.phase}</div>
+                <div key={t.id} className="bg-[#050505] border border-zinc-800 rounded p-2.5 flex items-center justify-between text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-zinc-200 truncate">{t.operation}</div>
+                    <div className="text-zinc-400 truncate">{t.target} &bull; {t.phase}</div>
                   </div>
                   <TaskStatusBadge status={t.status} />
                 </div>
@@ -222,22 +294,44 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
           )}
         </div>
 
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-4">
-          <h2 className="text-sm font-semibold text-slate-200 mb-3">Recently Completed Assessments</h2>
-          {data.recent_assessments.length === 0 ? (
-            <p className="text-xs text-slate-500">No assessments recorded yet.</p>
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-zinc-200">Recent Findings</h2>
+            <button onClick={() => onNavigate('vulnerabilities')} className="text-xs text-cyan-400 hover:underline">View All →</button>
+          </div>
+          {data.recent_findings.length === 0 ? (
+            <p className="text-xs text-zinc-500">No findings discovered yet.</p>
           ) : (
             <div className="space-y-2">
-              {data.recent_assessments.map((r) => (
-                <div key={r.id} className="bg-[#070c18] border border-slate-800 rounded p-2.5 flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-medium text-slate-200">{r.project_name} — {r.mode}</div>
-                    <div className="text-slate-400">{r.summary}</div>
+              {data.recent_findings.map((f) => (
+                <div key={f.id} className="bg-[#050505] border border-zinc-800 rounded p-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-zinc-200 truncate">{f.title}</div>
+                    <div className="text-zinc-400 truncate">{f.asset} &bull; {f.detection_tool}</div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-slate-300 font-semibold">{r.findings_count} findings</div>
-                    <div className="text-slate-500">{(r.started_at || '').slice(0, 16).replace('T', ' ')}</div>
+                  <SeverityBadge severity={f.severity} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-zinc-200">Recent Activity</h2>
+            <button onClick={() => onNavigate('evidence')} className="text-xs text-cyan-400 hover:underline">Evidence →</button>
+          </div>
+          {!data.recent_activity?.length ? (
+            <p className="text-xs text-zinc-500">No activity events recorded yet.</p>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-auto">
+              {data.recent_activity.map((act) => (
+                <div key={act.id} className="bg-[#050505] border border-zinc-800 rounded p-2.5 text-xs">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                    <span className="font-mono text-violet-400">{act.event_type}</span>
+                    <span>{(act.created_at || '').slice(11, 19)}</span>
                   </div>
+                  <div className="text-zinc-300 mt-0.5 break-words">{act.detail}</div>
                 </div>
               ))}
             </div>

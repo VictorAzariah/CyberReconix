@@ -47,8 +47,8 @@ export function LiveScannerPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-100">Live Scanner & Process Control</h1>
-          <p className="text-xs text-slate-400">Real-time task execution telemetry, terminal output, pause/resume, cancellation, and emergency stop.</p>
+          <h1 className="text-xl font-semibold text-zinc-100">Live Scanner & Process Control</h1>
+          <p className="text-xs text-zinc-400">Real-time task execution telemetry, terminal output, pause/resume, cancellation, and emergency stop.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => api.globalPause().then(refresh)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-900/60 hover:bg-amber-800 border border-amber-700 text-xs text-amber-200">
@@ -66,7 +66,7 @@ export function LiveScannerPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-6 space-y-2.5 max-h-[680px] overflow-auto pr-1">
           {tasks.length === 0 && (
-            <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-6 text-center text-xs text-slate-400">
+            <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-6 text-center text-xs text-zinc-400">
               No scan tasks found. Launch an assessment from New Scan to view live progress.
             </div>
           )}
@@ -78,14 +78,14 @@ export function LiveScannerPage() {
                 key={t.id}
                 onClick={() => setSelectedTaskId(t.id)}
                 className={`cursor-pointer rounded-lg border p-3.5 space-y-2.5 transition ${
-                  selectedTaskId === t.id ? 'bg-sky-950/25 border-sky-500' : 'bg-[#0b1222] border-slate-800 hover:border-slate-700'
+                  selectedTaskId === t.id ? 'bg-cyan-950/25 border-cyan-500' : 'bg-[#0A0A0A] border-zinc-800 hover:border-zinc-700'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-sm font-semibold text-slate-100">{t.operation}</div>
-                    <div className="text-xs text-slate-400">
-                      Target: <span className="font-mono text-slate-200">{t.target}</span> &bull; Tool: <span className="text-sky-300">{t.tool}</span>
+                    <div className="text-sm font-semibold text-zinc-100">{t.operation}</div>
+                    <div className="text-xs text-zinc-400">
+                      Target: <span className="font-mono text-zinc-200">{t.target}</span> &bull; Tool: <span className="text-cyan-300">{t.tool}</span>
                     </div>
                   </div>
                   <TaskStatusBadge status={t.status} />
@@ -93,7 +93,7 @@ export function LiveScannerPage() {
 
                 {/* Progress Bar (honest indeterminate when unmeasurable) */}
                 <div>
-                  <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
                     <span>Phase: {t.phase}</span>
                     <span>
                       {t.status === 'completed'
@@ -103,24 +103,24 @@ export function LiveScannerPage() {
                           : `${t.progress?.toFixed(1)}%`}
                     </span>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-800 rounded overflow-hidden">
+                  <div className="w-full h-1.5 bg-zinc-800 rounded overflow-hidden">
                     {t.status === 'completed' ? (
                       <div className="h-full bg-emerald-500 w-full" />
                     ) : indeterminate && isActive ? (
-                      <div className="h-full bg-sky-500 w-1/3 animate-pulse" />
+                      <div className="h-full bg-cyan-500 w-1/3 animate-pulse" />
                     ) : (
-                      <div className="h-full bg-sky-500 transition-all" style={{ width: `${t.progress || 0}%` }} />
+                      <div className="h-full bg-cyan-500 transition-all" style={{ width: `${t.progress || 0}%` }} />
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                   <div className="flex flex-wrap gap-3">
-                    <span>Ports: <strong className="text-slate-200">{t.ports_discovered}</strong></span>
-                    <span>URLs: <strong className="text-slate-200">{t.urls_discovered}</strong></span>
-                    <span>Findings: <strong className="text-slate-200">{t.findings_discovered}</strong></span>
-                    <span>Rate: <strong className="text-slate-200">{t.current_rate} req/s</strong></span>
-                    <span>Elapsed: <strong className="text-slate-200">{formatElapsed(t.started_at, t.finished_at)}</strong></span>
+                    <span>Ports: <strong className="text-zinc-200">{t.ports_discovered}</strong></span>
+                    <span>URLs: <strong className="text-zinc-200">{t.urls_discovered}</strong></span>
+                    <span>Findings: <strong className="text-zinc-200">{t.findings_discovered}</strong></span>
+                    <span>Rate: <strong className="text-zinc-200">{t.current_rate} req/s</strong></span>
+                    <span>Elapsed: <strong className="text-zinc-200">{formatElapsed(t.started_at, t.finished_at)}</strong></span>
                   </div>
                   {isActive && (
                     <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -147,21 +147,21 @@ export function LiveScannerPage() {
         </div>
 
         {/* Terminal Output Viewer */}
-        <div className="lg:col-span-6 bg-[#0b1222] border border-slate-800 rounded-lg p-4 flex flex-col h-[680px]">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-              <Terminal className="w-4 h-4 text-sky-400" />
+        <div className="lg:col-span-6 bg-[#0A0A0A] border border-zinc-800 rounded-lg p-4 flex flex-col h-[680px]">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5 mb-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+              <Terminal className="w-4 h-4 text-cyan-400" />
               Terminal Stream {selectedTaskId ? `(${selectedTaskId})` : ''}
             </div>
             {selectedTaskId && (
-              <span className="text-[11px] font-mono text-slate-400 truncate max-w-xs">
+              <span className="text-[11px] font-mono text-zinc-400 truncate max-w-xs">
                 {tasks.find((x) => x.id === selectedTaskId)?.executed_command || ''}
               </span>
             )}
           </div>
-          <div className="flex-1 bg-[#050811] border border-slate-800/80 rounded p-3 font-mono text-[11px] overflow-auto space-y-1">
+          <div className="flex-1 bg-[#050505] border border-zinc-800/80 rounded p-3 font-mono text-[11px] overflow-auto space-y-1">
             {logs.length === 0 ? (
-              <div className="text-slate-500">Select a task to view structured command & output logs.</div>
+              <div className="text-zinc-500">Select a task to view structured command & output logs.</div>
             ) : (
               logs.map((l) => (
                 <div
@@ -171,10 +171,10 @@ export function LiveScannerPage() {
                       ? 'text-red-400'
                       : l.level === 'WARN'
                         ? 'text-amber-300'
-                        : 'text-slate-300'
+                        : 'text-zinc-300'
                   }
                 >
-                  <span className="text-slate-600">[{l.timestamp.slice(11, 19)}]</span> [{l.level}] {l.message}
+                  <span className="text-zinc-600">[{l.timestamp.slice(11, 19)}]</span> [{l.level}] {l.message}
                 </div>
               ))
             )}

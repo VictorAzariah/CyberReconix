@@ -1,9 +1,8 @@
-"""FastAPI entry point for AegisScope (strictly bound to 127.0.0.1 by default)."""
+"""FastAPI entry point for CyberReconix (strictly bound to 127.0.0.1 by default)."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Request
@@ -12,9 +11,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import assets, findings, projects, scans
-from app.api.tools_reports_ai_settings import ai_router, reports_router, settings_router, tools_router
+from app.api.tools_reports_ai_settings import ai_router, docker_router, reports_router, settings_router, tools_router
 from app.config import APP_NAME, APP_TAGLINE, APP_VERSION, FRONTEND_DIST_DIR, get_os_info
 from app.container import AppContainer
+from app.services.docker_service import get_system_resources
 
 
 def create_app(container: Optional[AppContainer] = None) -> FastAPI:
@@ -34,10 +34,16 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     )
     app.state.container = app_container
 
-    # Allow local Vite dev server during local development only
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8742", "http://localhost:8742"],
+        allow_origins=[
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "http://127.0.0.1:8742",
+            "http://localhost:8742",
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+        ],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -51,6 +57,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             "version": APP_VERSION,
             "tagline": APP_TAGLINE,
             "os": get_os_info(),
+            "resources": get_system_resources(),
         }
 
     app.include_router(projects.router)
@@ -58,11 +65,11 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     app.include_router(assets.router)
     app.include_router(findings.router)
     app.include_router(tools_router)
+    app.include_router(docker_router)
     app.include_router(reports_router)
     app.include_router(ai_router)
     app.include_router(settings_router)
 
-    # Serve compiled React frontend if available
     if FRONTEND_DIST_DIR.is_dir():
         assets_dir = FRONTEND_DIST_DIR / "assets"
         if assets_dir.is_dir():

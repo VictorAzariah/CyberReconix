@@ -34,7 +34,7 @@ def detect_wildcard_dns(domain: str, timeout: float = 3.0) -> Dict[str, Any]:
     wildcard_ips: Set[str] = set()
     hits = 0
     for _ in range(2):
-        label = "aegis-wc-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=12))
+        label = "cyberreconix-wc-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=12))
         test_host = f"{label}.{domain}"
         try:
             ans = resolver.resolve(test_host, "A")
@@ -66,11 +66,14 @@ def check_dangling_cname(subdomain: str, records: Dict[str, List[str]]) -> Optio
 
 async def fetch_crtsh_subdomains(domain: str, timeout: float = 12.0) -> List[str]:
     """Passively query Certificate Transparency logs via crt.sh."""
-    url = f"https://crt.sh/?q=%25.{domain}&output=json"
+    clean_d = domain.strip().lower().rstrip(".")
+    if clean_d == "localhost" or clean_d.endswith((".local", ".internal", ".localhost", ".example", ".test", ".invalid")):
+        return []
+    url = f"https://crt.sh/?q=%25.{clean_d}&output=json"
     subs: Set[str] = set()
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.get(url, headers={"User-Agent": "AegisScope-Discovery/1.0"})
+            resp = await client.get(url, headers={"User-Agent": "CyberReconix-Discovery/1.0"})
             if resp.status_code != 200:
                 return []
             data = resp.json()

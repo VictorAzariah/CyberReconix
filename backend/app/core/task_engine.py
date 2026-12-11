@@ -1,4 +1,4 @@
-"""Async bounded task execution engine with pause, cancel, emergency stop, and SSE streaming."""
+"""Async bounded task execution engine with pause, cancel, emergency stop, checkpoints, and RAM-aware scheduling."""
 
 from __future__ import annotations
 
@@ -29,8 +29,10 @@ class TaskContext:
     def __post_init__(self) -> None:
         self.pause_event.set()
 
-    async def checkpoint(self) -> None:
-        """Honor pause and cancellation checkpoints cooperatively."""
+    async def checkpoint(self, state_data: Optional[Dict[str, Any]] = None) -> None:
+        """Honor pause, cancellation, memory pressure, and optionally persist checkpoint state."""
+        if state_data is not None:
+            self.engine.save_checkpoint(self.task_id, state_data)
         if self.cancelled or self.engine.emergency_stopped:
             raise asyncio.CancelledError("Task cancelled or emergency stopped.")
         while not self.pause_event.is_set() or self.engine.global_paused:
@@ -55,13 +57,21 @@ TaskRunnerFn = Callable[[TaskContext], Awaitable[Dict[str, Any]]]
 
 
 class TaskEngine:
-    """Manages bounded scan jobs, live progress, process trees, pause/resume, and emergency stop."""
+    """Manages bounded scan jobs, memory-aware scheduling, live progress, process trees, and emergency stop."""
 
-    def __init__(self, db: Database, rate_governor: HostRateGovernor, max_concurrent_tasks: int = 3, logs_dir: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        rate_governor: HostRateGovernor,
+        max_concurrent_tasks: int = 2,
+        max_ram_percent: float = 94.0,
+        logs_dir: Optional[Path] = None,
+    ) -> None:
         self.db = db
         self.rate_governor = rate_governor
         self.max_concurrent_tasks = max(1, int(max_concurrent_tasks))
-        self.logs_dir = logs_dir or (db.db_path.parent / "task_logs")
+        self.max_ram_percent = float(max_ram_percent)
+        self.logs_dir = logs_dir or (db.db_path.parent / "task_logs" if not db.is_postgres else LOGS_DIR)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self._semaphore = asyncio.Semaphore(self.max_concurrent_tasks)
         self._contexts: Dict[str, TaskContext] = {}
@@ -74,6 +84,23 @@ class TaskEngine:
     def set_max_concurrency(self, limit: int) -> None:
         self.max_concurrent_tasks = max(1, int(limit))
         self._semaphore = asyncio.Semaphore(self.max_concurrent_tasks)
+
+    def set_max_ram_threshold(self, pct: float) -> None:
+        self.max_ram_percent = max(50.0, min(float(pct), 98.0))
+
+    async def _wait_for_resource_headroom(self, ctx: TaskContext) -> None:
+        """Pause new job acquisition briefly if system memory exceeds threshold on 16GB hosts."""
+        waited = 0
+        while psutil.virtual_memory().percent > self.max_ram_percent and waited < 4:
+            if ctx.cancelled or self.emergency_stopped:
+                raise asyncio.CancelledError("Task cancelled during memory backoff.")
+            if waited == 0:
+                ctx.log(
+                    f"System RAM usage at {psutil.virtual_memory().percent:.1f}% (>{self.max_ram_percent}%); briefly throttling worker start.",
+                    level="WARN",
+                )
+            await asyncio.sleep(1.0)
+            waited += 1
 
     def create_task_record(
         self,
@@ -147,6 +174,7 @@ class TaskEngine:
         async def _run_wrapper() -> None:
             try:
                 async with self._semaphore:
+                    await self._wait_for_resource_headroom(ctx)
                     await ctx.checkpoint()
                     self.update_task_fields(
                         task_id,
@@ -193,9 +221,16 @@ class TaskEngine:
                 self._asyncio_tasks.pop(task_id, None)
                 self._processes.pop(task_id, None)
 
-        atask = asyncio.create_task(_run_wrapper(), name=f"aegis-{task_id}")
+        atask = asyncio.create_task(_run_wrapper(), name=f"cyberreconix-{task_id}")
         self._asyncio_tasks[task_id] = atask
         return task_id
+
+    def save_checkpoint(self, task_id: str, checkpoint_data: Dict[str, Any]) -> None:
+        with self.db.connection() as conn:
+            conn.execute(
+                "UPDATE tasks SET checkpoint_json = ? WHERE id = ?",
+                (json.dumps(checkpoint_data), task_id),
+            )
 
     def update_task_fields(self, task_id: str, **fields: Any) -> None:
         if not fields:
@@ -243,7 +278,7 @@ class TaskEngine:
                 "INSERT INTO task_logs (task_id, timestamp, level, message) VALUES (?, ?, ?, ?)",
                 (task_id, now, level, clean_msg),
             )
-            row = conn.execute("SELECT log_file_path, stdout_tail FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            row = row_to_dict(conn.execute("SELECT log_file_path, stdout_tail FROM tasks WHERE id = ?", (task_id,)).fetchone())
             if row:
                 tail_lines = (row["stdout_tail"] or "").splitlines()[-39:]
                 tail_lines.append(f"[{now}] [{level}] {clean_msg}")
@@ -304,7 +339,6 @@ class TaskEngine:
                 pass
             return True
 
-        # Handle queued/waiting tasks not yet actively tracked in _asyncio_tasks
         with self.db.connection() as conn:
             cur = conn.execute(
                 """
@@ -314,7 +348,7 @@ class TaskEngine:
                 """,
                 (utcnow_iso(), task_id),
             )
-            return cur.rowcount > 0
+            return (cur.rowcount or 0) > 0
 
     def global_pause(self) -> int:
         self.global_paused = True
@@ -342,7 +376,6 @@ class TaskEngine:
         return count
 
     async def emergency_stop(self) -> int:
-        """Immediately halt and terminate all active/queued tasks and their process trees."""
         self.emergency_stopped = True
         self.global_paused = False
         task_ids = list(set(list(self._contexts.keys()) + list(self._asyncio_tasks.keys())))
@@ -368,8 +401,7 @@ class TaskEngine:
 
     def get_task(self, task_id: str) -> Optional[Dict[str, Any]]:
         with self.db.connection() as conn:
-            row = row_to_dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
-        return row
+            return row_to_dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
 
     def list_tasks(self, project_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         with self.db.connection() as conn:
@@ -409,6 +441,7 @@ class TaskEngine:
                 "global_paused": self.global_paused,
                 "emergency_stopped": self.emergency_stopped,
                 "observed_rps": self.rate_governor.current_observed_rps(),
+                "ram_percent": psutil.virtual_memory().percent,
             }
             while True:
                 event = await queue.get()
@@ -418,7 +451,6 @@ class TaskEngine:
 
 
 async def terminate_process_tree(proc: asyncio.subprocess.Process, grace_seconds: float = 2.0) -> None:
-    """Gracefully terminate a subprocess and all descendant processes, then kill if lingering."""
     if proc.returncode is not None:
         return
     try:

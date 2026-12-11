@@ -1,10 +1,14 @@
 import type {
   AIConfigPublic,
   Asset,
+  ChecklistItem,
+  DockerStatus,
+  EvidenceData,
   Finding,
   GlobalSettings,
   OverviewData,
   Project,
+  ScanProfile,
   ScanTask,
   ScopePolicy,
   ToolsSummary,
@@ -41,6 +45,11 @@ export const api = {
   updateScope: (id: string, scope: ScopePolicy) =>
     request<ScopePolicy>(`/api/projects/${id}/scope`, { method: 'PUT', body: JSON.stringify(scope) }),
 
+  listProfiles: () => request<ScanProfile[]>('/api/profiles'),
+  createProfile: (body: { name: string; description: string; profile_type: string; config: Record<string, unknown> }) =>
+    request<ScanProfile>('/api/profiles', { method: 'POST', body: JSON.stringify(body) }),
+  getChecklist: () => request<{ checklist: ChecklistItem[] }>('/api/checklist'),
+
   validateIps: (project_id: string, raw_input: string) =>
     request<Record<string, unknown>>('/api/validate/ips', { method: 'POST', body: JSON.stringify({ project_id, raw_input }) }),
   validatePorts: (project_id: string, raw_input: string) =>
@@ -54,15 +63,18 @@ export const api = {
     request<{ run_id: string; task_ids: string[] }>('/api/scans/mode2', { method: 'POST', body: JSON.stringify(body) }),
   launchMode3: (body: Record<string, unknown>) =>
     request<{ run_id: string; task_ids: string[] }>('/api/scans/mode3', { method: 'POST', body: JSON.stringify(body) }),
+  launchNetworkAudit: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/network-audit', { method: 'POST', body: JSON.stringify(body) }),
+  launchBruteForceModule: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/bruteforce', { method: 'POST', body: JSON.stringify(body) }),
   launchSubdomain: (body: Record<string, unknown>) =>
     request<{ run_id: string; task_ids: string[] }>('/api/scans/subdomain', { method: 'POST', body: JSON.stringify(body) }),
   launchCloud: (body: Record<string, unknown>) =>
     request<{ run_id: string; task_ids: string[] }>('/api/scans/cloud', { method: 'POST', body: JSON.stringify(body) }),
-  launchEnterprise: (body: Record<string, unknown>) =>
-    request<{ run_id: string; task_ids: string[] }>('/api/scans/enterprise', { method: 'POST', body: JSON.stringify(body) }),
+  launchRedTeam: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/redteam', { method: 'POST', body: JSON.stringify(body) }),
   launchAuthPosture: (body: Record<string, unknown>) =>
     request<{ run_id: string; task_ids: string[] }>('/api/scans/auth-posture', { method: 'POST', body: JSON.stringify(body) }),
-  getAuthPosturePolicy: () => request<Record<string, unknown>>('/api/scans/auth-posture/policy'),
 
   listTasks: (projectId?: string) =>
     request<ScanTask[]>(projectId ? `/api/tasks?project_id=${encodeURIComponent(projectId)}` : '/api/tasks'),
@@ -104,15 +116,38 @@ export const api = {
   updateFinding: (id: string, body: Record<string, unknown>) =>
     request<Finding>(`/api/findings/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
 
-  checkTools: () => request<ToolsSummary>('/api/tools'),
-  checkSingleTool: (name: string) => request(`/api/tools/${name}`),
+  getEvidence: (projectId?: string) =>
+    request<EvidenceData>(projectId ? `/api/evidence?project_id=${encodeURIComponent(projectId)}` : '/api/evidence'),
+  checkTools: (includeEnvProbes = true) =>
+    request<ToolsSummary>(`/api/tools?include_env_probes=${includeEnvProbes ? 'true' : 'false'}`),
+  updateTools: (tools?: string[], docker = false) =>
+    request<{ mode: string; results: Array<{ tool: string; status: string; detail: string }>; log_file: string }>('/api/tools/update', {
+      method: 'POST',
+      body: JSON.stringify({ tools, docker }),
+    }),
+  previewCommand: (body: { tool: string; project_id?: string; target: string; options: Record<string, unknown> }) =>
+    request<{ tool: string; argv: string[]; command_preview: string; safety_enforced: boolean }>('/api/tools/preview-command', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getDockerStatus: () => request<DockerStatus>('/api/docker/status'),
+  getDockerLogs: (name: string) => request<{ container: string; logs: string; error?: string }>(`/api/docker/logs/${encodeURIComponent(name)}`),
+  restartDockerContainer: (name: string) => request<{ restarted: string; status: string; error?: string }>(`/api/docker/restart/${encodeURIComponent(name)}`, { method: 'POST' }),
 
   getAIConfig: () => request<AIConfigPublic>('/api/ai/config'),
   updateAIConfig: (body: Record<string, unknown>) =>
     request<AIConfigPublic>('/api/ai/config', { method: 'PUT', body: JSON.stringify(body) }),
   clearAICredentials: () => request<AIConfigPublic>('/api/ai/credentials', { method: 'DELETE' }),
   testOllama: (url = '') =>
-    request<{ connected: boolean; models: string[]; error: string | null }>(`/api/ai/test/ollama?url=${encodeURIComponent(url)}`, { method: 'POST' }),
+    request<{ connected: boolean; models: string[]; qwen_2b_ready?: boolean; error: string | null }>(
+      `/api/ai/test/ollama?url=${encodeURIComponent(url)}`,
+      { method: 'POST' },
+    ),
+  pullBuiltinQwen: (endpoint = '') =>
+    request<{ pulled: boolean; model: string; error?: string }>(`/api/ai/builtin-qwen/pull?endpoint=${encodeURIComponent(endpoint)}`, {
+      method: 'POST',
+    }),
   testOpenRouter: () =>
     request<{ connected: boolean; error: string | null; usage?: number; limit?: number }>('/api/ai/test/openrouter', { method: 'POST' }),
   analyzeWithAI: (body: Record<string, unknown>) =>
@@ -131,6 +166,7 @@ export const api = {
       html_url?: string
       error: string | null
     }>(`/api/updater/check?repo=${encodeURIComponent(repo)}`),
+  applyUpdates: () => request<{ updated: boolean; error?: string; output?: string }>('/api/updater/apply', { method: 'POST' }),
   createBackup: () => request<{ filename: string; size_bytes: number; sha256: string }>('/api/updater/backup', { method: 'POST' }),
   listBackups: () => request<Array<{ filename: string; size_bytes: number }>>('/api/updater/backups'),
   restoreBackup: (filename: string) =>

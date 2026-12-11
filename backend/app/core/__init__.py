@@ -1,1 +1,1 @@
-"""Core infrastructure modules for AegisScope."""
+"""Core infrastructure modules for CyberReconix."""

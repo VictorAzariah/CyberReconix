@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app:/app/backend:/app/backend/vendor/pathplunderer:/app/backend/vendor/endpointgalaxy \
+    CYBERRECONIX_DOCKER=1 \
+    CYBERRECONIX_DATA_DIR=/data
+
+WORKDIR /app
+
+# Network worker installs Nmap and DNS/network posture utilities without full Kali bloat
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    nmap \
+    dnsutils \
+    iputils-ping \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY backend /app/backend
+COPY cyberreconix /app/cyberreconix
+COPY wordlists /app/wordlists
+COPY cyberreconix.py pyproject.toml /app/
+
+CMD ["celery", "-A", "app.core.celery_app", "worker", "-Q", "network", "--concurrency=1", "--loglevel=info"]

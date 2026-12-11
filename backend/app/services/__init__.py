@@ -1,1 +1,1 @@
-"""Service layer modules for AegisScope."""
+"""Service layer modules for CyberReconix."""

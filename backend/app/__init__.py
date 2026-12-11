@@ -1,3 +1,3 @@
-"""AegisScope Backend Package."""
+"""CyberReconix Backend Package."""
 
 __version__ = "1.0.0"

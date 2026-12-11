@@ -127,8 +127,38 @@ class CloudAssessor:
         target: str,
         custom_trivy_path: Optional[str] = None,
     ) -> Dict[str, Any]:
+        from app.adapters.trivy_adapter import TrivyFindingRecord
+        from app.config import REDIS_URL
+
         adapter = TrivyAdapter(custom_trivy_path)
         if not adapter.is_available():
+            # Offload to Docker worker-cloud via Celery/Redis when running in distributed compose mode
+            if REDIS_URL and ctx is not None:
+                try:
+                    from app.core.celery_app import celery_cloud_trivy
+
+                    ctx.log(f"Dispatching Trivy ({target_type}) scan for {target} to worker-cloud queue.")
+                    remote = await asyncio.to_thread(
+                        lambda: celery_cloud_trivy.apply_async(
+                            args=("distributed", target_type, target),
+                            queue="cloud",
+                        ).get(timeout=300)
+                    )
+                    recs = [TrivyFindingRecord(**r) for r in (remote.get("records") or [])]
+                    return {
+                        "installed": bool(remote.get("installed")),
+                        "target": target,
+                        "exit_code": 0 if remote.get("installed") else 1,
+                        "records": recs,
+                        "error": remote.get("error"),
+                    }
+                except Exception as exc:
+                    return {
+                        "installed": False,
+                        "target": target,
+                        "error": f"Remote worker-cloud Trivy dispatch failed: {exc}",
+                        "records": [],
+                    }
             return {
                 "installed": False,
                 "target": target,

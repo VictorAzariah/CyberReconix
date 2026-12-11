@@ -1,1 +1,1 @@
-"""Pydantic domain schemas for AegisScope."""
+"""Pydantic domain schemas for CyberReconix."""

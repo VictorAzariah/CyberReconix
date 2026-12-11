@@ -1,4 +1,4 @@
-# Contributing to AegisScope
+# Contributing to CyberReconix
 
 Contributions that strengthen defensive assessment accuracy, cross-platform stability, UI clarity, or test coverage are welcome.
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArchiveRestore, Check, KeyRound, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { ArchiveRestore, Check, Cpu, Download, KeyRound, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import type { AIConfigPublic, GlobalSettings } from '../types'
 
@@ -37,13 +37,14 @@ export function SettingsPage() {
     setErr('')
     const saved = await api.updateSettings(settings)
     setSettings(saved)
-    setMsg('Global scanning, wordlist, and tool path settings saved.')
+    setMsg('Global scanning, proxy, RAM threshold, and update settings saved.')
   }
 
   const handleSaveAI = async () => {
     if (!aiCfg) return
     setErr('')
     const updated = await api.updateAIConfig({
+      master_ai_disabled: aiCfg.master_ai_disabled,
       provider: aiCfg.provider,
       openrouter_api_key: openrouterKeyInput || null,
       openrouter_model: aiCfg.openrouter_model,
@@ -51,213 +52,194 @@ export function SettingsPage() {
       openrouter_disclosure_accepted: aiCfg.openrouter_disclosure_accepted,
       ollama_url: aiCfg.ollama_url,
       ollama_model: aiCfg.ollama_model,
+      builtin_qwen_model: aiCfg.builtin_qwen_model,
+      builtin_qwen_endpoint: aiCfg.builtin_qwen_endpoint,
     })
     setAiCfg(updated)
     setOpenrouterKeyInput('')
-    setMsg('AI settings saved. Keys are stored in OS credential protection (never localStorage).')
+    setMsg('AI settings saved cleanly.')
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-slate-100">Application Settings, AI & Updates</h1>
-        <p className="text-xs text-slate-400">Configure global scan limits, paths, optional OpenRouter/Ollama AI assistants, and GitHub backups/updates.</p>
+        <h1 className="text-xl font-semibold text-zinc-100">CyberReconix Settings, AI & Release Updates</h1>
+        <p className="text-xs text-zinc-400">Configure low-resource limits, Burp Suite proxy, 3 optional AI engines, and verified GitHub updates/backups.</p>
       </div>
 
       {msg && <div className="p-3 rounded border border-emerald-800 bg-emerald-950/40 text-emerald-300 text-xs">{msg}</div>}
       {err && <div className="p-3 rounded border border-red-800 bg-red-950/40 text-red-300 text-xs">{err}</div>}
 
-      {/* Global Scanning Limits & Paths */}
       {settings && (
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-5 space-y-4 text-xs">
+        <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-5 space-y-4 text-xs">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-100">Global Scanning Limits, Wordlists & Reports</h2>
-            <button onClick={handleSaveSettings} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">
+            <h2 className="text-sm font-semibold text-zinc-100">Resource Management, Limits & Burp Proxy</h2>
+            <button onClick={handleSaveSettings} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold">
               <Save className="w-3.5 h-3.5" /> Save Settings
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-slate-400 mb-1">Global Rate Limit (req/s)</label>
-              <input type="number" step="0.5" value={settings.global_rate_limit_rps} onChange={(e) => setSettings({ ...settings, global_rate_limit_rps: parseFloat(e.target.value) || 5 })} className="w-full p-2 rounded bg-[#070c18] border border-slate-700 text-slate-100" />
+              <label className="block text-zinc-400 mb-1">Global Rate Limit (req/s)</label>
+              <input type="number" step="0.5" value={settings.global_rate_limit_rps} onChange={(e) => setSettings({ ...settings, global_rate_limit_rps: parseFloat(e.target.value) || 5 })} className="w-full p-2 rounded bg-[#050505] border border-zinc-700 text-zinc-100" />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Max Concurrent Tasks</label>
-              <input type="number" min={1} max={10} value={settings.max_concurrent_tasks} onChange={(e) => setSettings({ ...settings, max_concurrent_tasks: parseInt(e.target.value, 10) || 3 })} className="w-full p-2 rounded bg-[#070c18] border border-slate-700 text-slate-100" />
+              <label className="block text-zinc-400 mb-1">Max Concurrent Tasks (Low-Resource Default: 2)</label>
+              <input type="number" min={1} max={10} value={settings.max_concurrent_tasks} onChange={(e) => setSettings({ ...settings, max_concurrent_tasks: parseInt(e.target.value, 10) || 2 })} className="w-full p-2 rounded bg-[#050505] border border-zinc-700 text-zinc-100" />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Request Timeout (sec)</label>
-              <input type="number" value={settings.request_timeout_sec} onChange={(e) => setSettings({ ...settings, request_timeout_sec: parseFloat(e.target.value) || 10 })} className="w-full p-2 rounded bg-[#070c18] border border-slate-700 text-slate-100" />
+              <label className="block text-zinc-400 mb-1">RAM Pressure Backoff Threshold (%)</label>
+              <input type="number" min={50} max={98} value={settings.max_ram_percent_threshold} onChange={(e) => setSettings({ ...settings, max_ram_percent_threshold: parseFloat(e.target.value) || 88 })} className="w-full p-2 rounded bg-[#050505] border border-zinc-700 text-zinc-100" />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Custom Wordlist Path</label>
-              <input value={settings.custom_wordlist_path} onChange={(e) => setSettings({ ...settings, custom_wordlist_path: e.target.value })} placeholder="Optional override for common.txt" className="w-full p-2 rounded bg-[#070c18] border border-slate-700 font-mono text-slate-100" />
+              <label className="block text-zinc-400 mb-1">Burp Suite Proxy URL (Optional)</label>
+              <input value={settings.burp_proxy_url} onChange={(e) => setSettings({ ...settings, burp_proxy_url: e.target.value })} placeholder="http://127.0.0.1:8080" className="w-full p-2 rounded bg-[#050505] border border-zinc-700 font-mono text-zinc-100" />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Report Organization Name</label>
-              <input value={settings.report_organization} onChange={(e) => setSettings({ ...settings, report_organization: e.target.value })} className="w-full p-2 rounded bg-[#070c18] border border-slate-700 text-slate-100" />
+              <label className="block text-zinc-400 mb-1">Custom Wordlist Path</label>
+              <input value={settings.custom_wordlist_path} onChange={(e) => setSettings({ ...settings, custom_wordlist_path: e.target.value })} placeholder="Defaults to PathPlunderer common.txt" className="w-full p-2 rounded bg-[#050505] border border-zinc-700 font-mono text-zinc-100" />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">GitHub Repo (owner/AegisScope)</label>
-              <input value={settings.github_repo} onChange={(e) => setSettings({ ...settings, github_repo: e.target.value })} placeholder="username/AegisScope" className="w-full p-2 rounded bg-[#070c18] border border-slate-700 font-mono text-slate-100" />
+              <label className="block text-zinc-400 mb-1">GitHub Repository (owner/repo)</label>
+              <input value={settings.github_repo} onChange={(e) => setSettings({ ...settings, github_repo: e.target.value })} className="w-full p-2 rounded bg-[#050505] border border-zinc-700 font-mono text-zinc-100" />
             </div>
           </div>
         </div>
       )}
 
-      {/* Optional AI Integration */}
       {aiCfg && (
-        <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-5 space-y-4 text-xs">
-          <div className="flex items-center justify-between">
+        <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-100">Optional AI Assistant (OpenRouter & Local Ollama)</h2>
-              <p className="text-slate-400">Core scanning works completely without AI. AI cannot execute shell commands, alter scope, or start scans.</p>
+              <h2 className="text-sm font-semibold text-zinc-100">Optional AI Assistant (3 Configurable Options)</h2>
+              <p className="text-zinc-400">CyberReconix scanning & rule-based severity operate fully with AI disabled.</p>
             </div>
-            <button onClick={handleSaveAI} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
-              <Check className="w-3.5 h-3.5" /> Save AI Config
-            </button>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-1.5 text-amber-300 font-medium">
+                <input type="checkbox" checked={aiCfg.master_ai_disabled} onChange={(e) => setAiCfg({ ...aiCfg, master_ai_disabled: e.target.checked })} />
+                Master Disable All AI (Low-Resource Mode)
+              </label>
+              <button onClick={handleSaveAI} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-violet-600 hover:bg-violet-500 text-white font-semibold">
+                <Check className="w-3.5 h-3.5" /> Save AI Config
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-3">
-            {(['none', 'ollama', 'openrouter'] as const).map((prov) => (
-              <label key={prov} className={`px-3 py-1.5 rounded border cursor-pointer capitalize ${aiCfg.provider === prov ? 'border-indigo-500 bg-indigo-950/50 text-indigo-200' : 'border-slate-800 bg-[#070c18] text-slate-400'}`}>
-                <input type="radio" className="mr-1.5" checked={aiCfg.provider === prov} onChange={() => setAiCfg({ ...aiCfg, provider: prov })} />
-                {prov === 'none' ? 'Disabled (Default)' : prov}
+            {([
+              ['none', 'Disabled'],
+              ['openrouter', 'Option 1: OpenRouter'],
+              ['ollama', 'Option 2: Ollama'],
+              ['builtin_qwen', 'Option 3: Built-in Qwen 3.5 2B'],
+            ] as const).map(([prov, lbl]) => (
+              <label key={prov} className={`px-3 py-1.5 rounded border cursor-pointer ${aiCfg.provider === prov && !aiCfg.master_ai_disabled ? 'border-violet-500 bg-violet-950/50 text-violet-200' : 'border-zinc-800 bg-[#050505] text-zinc-400'}`}>
+                <input type="radio" className="mr-1.5" checked={aiCfg.provider === prov} disabled={aiCfg.master_ai_disabled} onChange={() => setAiCfg({ ...aiCfg, provider: prov })} />
+                {lbl}
               </label>
             ))}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Ollama Local */}
-            <div className="bg-[#070c18] border border-slate-800 rounded p-3.5 space-y-2.5">
-              <div className="font-semibold text-slate-200">Ollama (Local Offline Server)</div>
-              <input value={aiCfg.ollama_url} onChange={(e) => setAiCfg({ ...aiCfg, ollama_url: e.target.value })} placeholder="http://127.0.0.1:11434" className="w-full p-2 rounded bg-[#0b1222] border border-slate-700 font-mono text-slate-100" />
-              <div className="flex gap-2">
-                <input value={aiCfg.ollama_model} onChange={(e) => setAiCfg({ ...aiCfg, ollama_model: e.target.value })} placeholder="llama3.1" className="flex-1 p-2 rounded bg-[#0b1222] border border-slate-700 font-mono text-slate-100" />
-                <button
-                  onClick={async () => {
-                    const r = await api.testOllama(aiCfg.ollama_url)
-                    setOllamaModels(r.models || [])
-                    setTestResult(r.connected ? `Ollama connected (${r.models.length} models discovered)` : `Ollama error: ${r.error}`)
-                  }}
-                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
-                >
-                  Test & Discover
-                </button>
-              </div>
-              {ollamaModels.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {ollamaModels.map((m) => (
-                    <button key={m} onClick={() => setAiCfg({ ...aiCfg, ollama_model: m })} className="px-2 py-0.5 rounded bg-slate-800 text-sky-300 font-mono">
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* OpenRouter */}
-            <div className="bg-[#070c18] border border-slate-800 rounded p-3.5 space-y-2.5">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Option 1: OpenRouter */}
+            <div className="bg-[#050505] border border-zinc-800 rounded p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200 flex items-center gap-1.5"><KeyRound className="w-3.5 h-3.5 text-amber-400" /> OpenRouter (OS Credential Vault)</span>
+                <span className="font-semibold text-zinc-200 flex items-center gap-1.5"><KeyRound className="w-3.5 h-3.5 text-amber-400" /> Option 1: OpenRouter</span>
                 {aiCfg.openrouter_has_key && (
-                  <button
-                    onClick={async () => {
-                      const updated = await api.clearAICredentials()
-                      setAiCfg(updated)
-                      setMsg('OpenRouter key removed from OS vault.')
-                    }}
-                    className="inline-flex items-center gap-1 text-red-400 hover:underline"
-                  >
-                    <Trash2 className="w-3 h-3" /> Clear Key ({aiCfg.openrouter_key_masked})
+                  <button onClick={async () => { setAiCfg(await api.clearAICredentials()); setMsg('OpenRouter key deleted.') }} className="inline-flex items-center gap-1 text-red-400 hover:underline">
+                    <Trash2 className="w-3 h-3" /> Clear ({aiCfg.openrouter_key_masked})
                   </button>
                 )}
               </div>
-              <input
-                type="password"
-                value={openrouterKeyInput}
-                onChange={(e) => setOpenrouterKeyInput(e.target.value)}
-                placeholder={aiCfg.openrouter_has_key ? 'Stored securely (enter new key to replace)' : 'Enter sk-or-v1-...'}
-                className="w-full p-2 rounded bg-[#0b1222] border border-slate-700 font-mono text-slate-100"
-              />
+              <input type="password" value={openrouterKeyInput} onChange={(e) => setOpenrouterKeyInput(e.target.value)} placeholder={aiCfg.openrouter_has_key ? 'Stored in OS vault (enter to replace)' : 'sk-or-v1-...'} className="w-full p-2 rounded bg-[#0A0A0A] border border-zinc-700 font-mono text-zinc-100" />
               <div className="flex gap-2">
-                <input value={aiCfg.openrouter_model} onChange={(e) => setAiCfg({ ...aiCfg, openrouter_model: e.target.value })} placeholder="openai/gpt-4o-mini" className="flex-1 p-2 rounded bg-[#0b1222] border border-slate-700 font-mono text-slate-100" />
-                <button
-                  onClick={async () => {
-                    const r = await api.testOpenRouter()
-                    setTestResult(r.connected ? `OpenRouter connected (usage: ${r.usage ?? 0})` : `OpenRouter error: ${r.error}`)
-                  }}
-                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
-                >
-                  Test Connection
-                </button>
+                <input value={aiCfg.openrouter_model} onChange={(e) => setAiCfg({ ...aiCfg, openrouter_model: e.target.value })} placeholder="openai/gpt-4o-mini" className="flex-1 p-2 rounded bg-[#0A0A0A] border border-zinc-700 font-mono text-zinc-100" />
+                <button onClick={async () => { const r = await api.testOpenRouter(); setTestResult(r.connected ? 'OpenRouter connected' : `OpenRouter error: ${r.error}`) }} className="px-2.5 py-1.5 rounded bg-zinc-800 text-zinc-200">Test</button>
               </div>
               <label className="flex items-start gap-2 text-[11px] text-amber-300/90">
-                <input
-                  type="checkbox"
-                  checked={aiCfg.openrouter_disclosure_accepted}
-                  onChange={(e) => setAiCfg({ ...aiCfg, openrouter_disclosure_accepted: e.target.checked })}
-                />
+                <input type="checkbox" checked={aiCfg.openrouter_disclosure_accepted} onChange={(e) => setAiCfg({ ...aiCfg, openrouter_disclosure_accepted: e.target.checked })} />
                 <span>{aiCfg.openrouter_disclosure_text}</span>
               </label>
             </div>
+
+            {/* Option 2: Ollama */}
+            <div className="bg-[#050505] border border-zinc-800 rounded p-3.5 space-y-2.5">
+              <div className="font-semibold text-zinc-200">Option 2: Ollama (Local / Custom)</div>
+              <input value={aiCfg.ollama_url} onChange={(e) => setAiCfg({ ...aiCfg, ollama_url: e.target.value })} placeholder="http://127.0.0.1:11434" className="w-full p-2 rounded bg-[#0A0A0A] border border-zinc-700 font-mono text-zinc-100" />
+              <div className="flex gap-2">
+                <input value={aiCfg.ollama_model} onChange={(e) => setAiCfg({ ...aiCfg, ollama_model: e.target.value })} placeholder="llama3.1" className="flex-1 p-2 rounded bg-[#0A0A0A] border border-zinc-700 font-mono text-zinc-100" />
+                <button onClick={async () => { const r = await api.testOllama(aiCfg.ollama_url); setOllamaModels(r.models || []); setTestResult(r.connected ? `Ollama connected (${r.models.length} models)` : `Ollama error: ${r.error}`) }} className="px-2.5 py-1.5 rounded bg-zinc-800 text-zinc-200">Test</button>
+              </div>
+              {ollamaModels.length > 0 && (
+                <div className="flex flex-wrap gap-1">{ollamaModels.map((m) => <button key={m} onClick={() => setAiCfg({ ...aiCfg, ollama_model: m })} className="px-2 py-0.5 rounded bg-zinc-800 text-cyan-300 font-mono">{m}</button>)}</div>
+              )}
+            </div>
+
+            {/* Option 3: Built-in Lightweight Qwen 3.5 2B */}
+            <div className="bg-[#050505] border border-zinc-800 rounded p-3.5 space-y-2.5">
+              <div className="font-semibold text-zinc-200 flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5 text-emerald-400" /> Option 3: Built-in Qwen 3.5 2B</div>
+              <div className="text-[11px] text-zinc-400">
+                Model ID: <code className="text-cyan-300">{aiCfg.builtin_qwen_meta?.model_id}</code> ({aiCfg.builtin_qwen_meta?.quantization}, ~{aiCfg.builtin_qwen_meta?.estimated_ram_gb} GB RAM).
+              </div>
+              <input value={aiCfg.builtin_qwen_endpoint} onChange={(e) => setAiCfg({ ...aiCfg, builtin_qwen_endpoint: e.target.value })} placeholder="http://127.0.0.1:11434" className="w-full p-2 rounded bg-[#0A0A0A] border border-zinc-700 font-mono text-zinc-100" />
+              <div className="flex gap-2">
+                <button
+                  onClick={async () => {
+                    setTestResult('Checking / pulling qwen3.5:2b via local Ollama endpoint...')
+                    const r = await api.pullBuiltinQwen(aiCfg.builtin_qwen_endpoint)
+                    setTestResult(r.pulled ? `Model ${r.model} ready.` : `Pull failed: ${r.error}`)
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white"
+                >
+                  <Download className="w-3.5 h-3.5" /> Pull qwen3.5:2b
+                </button>
+                <button
+                  onClick={async () => {
+                    const r = await api.testOllama(aiCfg.builtin_qwen_endpoint)
+                    setTestResult(r.qwen_2b_ready ? 'qwen3.5:2b is installed and ready!' : r.connected ? 'Ollama connected, qwen3.5:2b not pulled yet.' : `Endpoint error: ${r.error}`)
+                  }}
+                  className="px-2.5 py-1.5 rounded bg-zinc-800 text-zinc-200"
+                >
+                  Verify
+                </button>
+              </div>
+            </div>
           </div>
 
-          {testResult && <div className="p-2.5 rounded bg-slate-900 border border-slate-700 text-sky-300">{testResult}</div>}
+          {testResult && <div className="p-2.5 rounded bg-zinc-900 border border-zinc-700 text-cyan-300">{testResult}</div>}
         </div>
       )}
 
-      {/* Application Update & Backup/Rollback */}
-      <div className="bg-[#0b1222] border border-slate-800 rounded-lg p-5 space-y-4 text-xs">
+      {/* Update CyberReconix & Backup/Rollback */}
+      <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-5 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-slate-100">Update Application & Data Backups</h2>
-            <p className="text-slate-400">Checks GitHub releases/tags safely and backs up local project databases outside replaceable source code.</p>
+            <h2 className="text-sm font-semibold text-zinc-100">Update CyberReconix & Data Backups</h2>
+            <p className="text-zinc-400">Equivalent to <code className="text-cyan-300">cyberreconix --update</code>. Backs up scan history/config before fast-forward updates.</p>
           </div>
-          <div className="flex gap-2">
-            <button
-              onClick={async () => {
-                const b = await api.createBackup()
-                setMsg(`Backup created: ${b.filename} (${b.size_bytes} bytes)`)
-                setBackups(await api.listBackups())
-              }}
-              className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
-            >
-              Create Backup
-            </button>
-            <button
-              onClick={async () => {
-                const res = await api.checkUpdates(settings?.github_repo || '')
-                setUpdateStatus(res)
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> Check GitHub Updates
-            </button>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={async () => { const b = await api.createBackup(); setMsg(`Backup created: ${b.filename}`); setBackups(await api.listBackups()) }} className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Create Backup</button>
+            <button onClick={async () => setUpdateStatus(await api.checkUpdates(settings?.github_repo || ''))} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold"><RefreshCw className="w-3.5 h-3.5" /> Check for Updates</button>
+            {updateStatus?.update_available && (
+              <button onClick={async () => { const r = await api.applyUpdates(); setMsg(r.updated ? 'CyberReconix updated cleanly.' : `Update blocked: ${r.error}`) }} className="px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold">Confirm & Upgrade</button>
+            )}
           </div>
         </div>
 
         {updateStatus && (
-          <div className="bg-[#070c18] border border-slate-800 rounded p-3 space-y-1">
+          <div className="bg-[#050505] border border-zinc-800 rounded p-3 space-y-1">
             <div>Installed Version: <strong>v{updateStatus.installed_version}</strong> &bull; Latest Available: <strong>v{updateStatus.latest_version}</strong></div>
             {updateStatus.error && <div className="text-amber-300">{updateStatus.error}</div>}
-            {updateStatus.release_notes && <pre className="text-[11px] text-slate-400 mt-1 whitespace-pre-wrap">{updateStatus.release_notes}</pre>}
+            {updateStatus.release_notes && <pre className="text-[11px] text-zinc-400 mt-1 whitespace-pre-wrap">{updateStatus.release_notes}</pre>}
           </div>
         )}
 
         {backups.length > 0 && (
           <div className="space-y-1.5">
-            <div className="text-slate-400 font-medium">Available Data Backups (Rollback)</div>
+            <div className="text-zinc-400 font-medium">Available Data Backups (Rollback)</div>
             {backups.map((b) => (
-              <div key={b.filename} className="bg-[#070c18] border border-slate-800 rounded px-3 py-2 flex items-center justify-between">
-                <span className="font-mono text-slate-300">{b.filename} ({b.size_bytes} bytes)</span>
-                <button
-                  onClick={async () => {
-                    await api.restoreBackup(b.filename)
-                    setMsg(`Restored backup: ${b.filename}`)
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-800 hover:bg-amber-700 text-white"
-                >
+              <div key={b.filename} className="bg-[#050505] border border-zinc-800 rounded px-3 py-2 flex items-center justify-between">
+                <span className="font-mono text-zinc-300">{b.filename} ({b.size_bytes} bytes)</span>
+                <button onClick={async () => { await api.restoreBackup(b.filename); setMsg(`Restored backup: ${b.filename}`) }} className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-800 hover:bg-amber-700 text-white">
                   <ArchiveRestore className="w-3 h-3" /> Restore
                 </button>
               </div>

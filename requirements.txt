@@ -7,5 +7,17 @@ python-docx>=1.1.2
 reportlab>=4.2.5
 python-multipart>=0.0.17
 psutil>=6.1.0
+psycopg[binary]>=3.2.0
+redis>=5.2.0
+celery>=5.4.0
+docker>=7.1.0
+requests>=2.32.0
+urllib3>=2.2.0
+colorama>=0.4.6
+tqdm>=4.66.0
+tldextract>=5.1.0
+idna>=3.10
 pytest>=8.3.0
 pytest-asyncio>=0.24.0
+setuptools>=68.0
+wheel

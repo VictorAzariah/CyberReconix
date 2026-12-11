@@ -1,17 +1,19 @@
 """
-Directory discovery adapters (PathPlunderer, Gobuster, Feroxbuster) + built-in safe checker.
-Strictly disables 403 bypasses, parameter fuzzing, credential guessing, and secret extraction.
+Integrated PathPlunderer v4.3 (Apache-2.0) + Gobuster/Feroxbuster fallback + Built-in auto-throttling directory scanner.
+Strict safety compliance:
+- Never executes bypass_403, param_mine, extract_secrets, FuzzScanner, or XmlRpcScanner brute-force.
+- Supports conservative rates, Burp Suite proxy forwarding, stop signal, and auto-backoff on 429/5xx errors.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import platform
 import random
 import string
-import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urljoin, urlparse
@@ -43,20 +45,17 @@ class DiscoveredEndpoint:
     status_code: int
     content_length: int
     content_type: str = ""
-    source_tool: str = "builtin_safe_dir"
+    source_tool: str = "pathplunderer_internal"
 
 
 def find_pathplunderer(custom_path: Optional[str] = None) -> Optional[str]:
-    extras = []
-    if custom_path:
-        extras.append(Path(custom_path))
-    extras.extend([
-        Path.home() / "PathPlunderer" / "PathPlunderer.py",
-        Path.home() / "tools" / "PathPlunderer" / "PathPlunderer.py",
-        Path("/opt/PathPlunderer/PathPlunderer.py"),
-    ])
-    found = find_executable(["pathplunderer", "pathplunderer.exe"], extras)
-    return found
+    if custom_path and Path(custom_path).is_file():
+        return str(Path(custom_path).resolve())
+    try:
+        import pathplunderer  # noqa: F401
+        return str(Path(pathplunderer.__file__).resolve())
+    except ImportError:
+        return None
 
 
 def find_gobuster(custom_path: Optional[str] = None) -> Optional[str]:
@@ -84,15 +83,12 @@ def build_safe_pathplunderer_command(
     threads: int = 2,
     timeout_sec: int = 10,
 ) -> List[str]:
-    """
-    Build strictly constrained PathPlunderer `-m dir` command matching verified upstream CLI flags:
-    - Forces `--no-recurse` and `--no-crawl` (defaults in upstream are ON!)
-    - Forces explicit `--rate-limit` and small `-t` (upstream default is 50 threads, 0 rate limit!)
-    - Never enables `--bypass-403`, `--param-mine`, `--secrets`, or `-m xmlrpc/fuzz/cloud`
-    """
+    """Construct validated CLI command preview for safe PathPlunderer `-m dir` execution."""
+    import sys
+
     safe_rps = max(0.5, min(float(rate_limit_rps), 10.0))
     safe_threads = max(1, min(int(threads), 4))
-    prefix = [sys.executable, tool_path] if tool_path.lower().endswith(".py") else [tool_path]
+    prefix = [sys.executable, "-m", "pathplunderer"] if "pathplunderer" in tool_path else [tool_path]
     args = prefix + [
         "-m",
         "dir",
@@ -108,6 +104,7 @@ def build_safe_pathplunderer_command(
         str(max(2, min(int(timeout_sec), 30))),
         "--no-recurse",
         "--no-crawl",
+        "--auto-throttle",
         "--np",
         "--nc",
         "-q",
@@ -175,8 +172,8 @@ def build_safe_feroxbuster_command(
 
 class BuiltinSafeDirectoryScanner:
     """
-    Cross-platform, rate-governed directory/endpoint posture checker using HTTPX.
-    Performs wildcard/soft-404 calibration before checking entries from the approved wordlist.
+    Rate-governed directory checker with wildcard soft-404 calibration and
+    automatic rate backoff when targets return repeated 429/503/timeout errors.
     """
 
     def __init__(self, rate_governor: HostRateGovernor) -> None:
@@ -191,6 +188,7 @@ class BuiltinSafeDirectoryScanner:
         rate_limit_rps: float = 2.0,
         timeout_sec: float = 8.0,
         max_entries: int = 5000,
+        proxy_url: str = "",
     ) -> List[DiscoveredEndpoint]:
         wl_file = Path(wordlist_path)
         if not wl_file.is_file():
@@ -207,24 +205,24 @@ class BuiltinSafeDirectoryScanner:
         parsed = urlparse(base_url)
         host = parsed.hostname or base_url
         normalized_base = base_url.rstrip("/") + "/"
+        effective_rps = max(0.5, float(rate_limit_rps))
+        consecutive_errors = 0
 
         discovered: List[DiscoveredEndpoint] = []
-        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=timeout_sec) as client:
-            # Calibrate wildcard / soft-404 response
+        client_kwargs: Dict[str, Any] = {"verify": False, "follow_redirects": False, "timeout": timeout_sec}
+        if proxy_url:
+            client_kwargs["proxy"] = proxy_url
+
+        async with httpx.AsyncClient(**client_kwargs) as client:
             rand_token = "".join(random.choices(string.ascii_lowercase + string.digits, k=14))
             soft_404_len: Optional[int] = None
             soft_404_status: Optional[int] = None
             try:
-                async with self.rate_governor.throttle(host, per_host_rps=rate_limit_rps):
-                    calib = await client.get(urljoin(normalized_base, f"__aegis_nonexistent_{rand_token}"))
+                async with self.rate_governor.throttle(host, per_host_rps=effective_rps):
+                    calib = await client.get(urljoin(normalized_base, f"__cyberreconix_calib_{rand_token}"))
                     if calib.status_code in (200, 301, 302):
                         soft_404_status = calib.status_code
                         soft_404_len = len(calib.content)
-                        if ctx:
-                            ctx.log(
-                                f"Calibrated wildcard/catch-all response ({calib.status_code}, {soft_404_len} bytes); filtering identical hits.",
-                                level="WARN",
-                            )
             except httpx.HTTPError:
                 pass
 
@@ -234,11 +232,25 @@ class BuiltinSafeDirectoryScanner:
                     await ctx.checkpoint()
                 target_u = urljoin(normalized_base, word)
                 try:
-                    async with self.rate_governor.throttle(host, per_host_rps=rate_limit_rps):
+                    async with self.rate_governor.throttle(host, per_host_rps=effective_rps):
                         resp = await client.get(target_u)
                 except httpx.HTTPError:
+                    consecutive_errors += 1
+                    if consecutive_errors >= 5 and effective_rps > 0.5:
+                        effective_rps = max(0.5, effective_rps * 0.5)
+                        if ctx:
+                            ctx.log(f"Target error threshold reached; reducing directory scan rate to {effective_rps:.2f} req/s.", level="WARN")
                     continue
 
+                if resp.status_code in (429, 502, 503, 504):
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3 and effective_rps > 0.5:
+                        effective_rps = max(0.5, effective_rps * 0.5)
+                        if ctx:
+                            ctx.log(f"HTTP {resp.status_code} rate-limit/pressure detected; throttling to {effective_rps:.2f} req/s.", level="WARN")
+                    continue
+
+                consecutive_errors = 0
                 if resp.status_code in (200, 204, 301, 302, 307, 401, 403):
                     body_len = len(resp.content)
                     if soft_404_status == resp.status_code and soft_404_len is not None and abs(body_len - soft_404_len) <= 16:
@@ -255,7 +267,7 @@ class BuiltinSafeDirectoryScanner:
                     )
                     if ctx:
                         ctx.log(f"[{resp.status_code}] {target_u} ({body_len} bytes)")
-                if ctx and total > 0 and (idx % 10 == 0 or idx == total):
+                if ctx and total > 0 and (idx % 15 == 0 or idx == total):
                     pct = round((idx / total) * 100.0, 1)
                     ctx.update(
                         progress=pct,
@@ -268,16 +280,120 @@ class BuiltinSafeDirectoryScanner:
 
 class DirectoryDiscoveryService:
     """
-    Orchestrates directory discovery with strict preference & fallback order:
-    1. PathPlunderer (-m dir safe flags)
-    2. Gobuster
-    3. Feroxbuster
-    4. Built-in safe rate-governed HTTPX checker (always available)
+    Executes directory discovery using bundled PathPlunderer v4.3 first,
+    then Gobuster -> Feroxbuster -> Built-in Safe Directory Scanner fallback.
     """
 
     def __init__(self, rate_governor: HostRateGovernor) -> None:
         self.rate_governor = rate_governor
         self.builtin = BuiltinSafeDirectoryScanner(rate_governor)
+
+    async def _run_internal_pathplunderer(
+        self,
+        ctx: Optional[TaskContext],
+        base_url: str,
+        wordlist_path: str,
+        *,
+        rate_limit_rps: float,
+        threads: int,
+        proxy_url: str = "",
+        max_entries: int = 4700,
+    ) -> List[DiscoveredEndpoint]:
+        """Run bundled PathPlunderer v4.3 in-process with strict safe options."""
+        from pathplunderer.modes.dir.scanner import PathPlunderer
+
+        with tempfile.TemporaryDirectory(prefix="cyberreconix_pp_") as tmpdir:
+            # Cap oversized wordlists gracefully for low-resource responsiveness unless custom
+            wl_p = Path(wordlist_path)
+            lines = [ln for ln in wl_p.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+            capped_wl = Path(tmpdir) / "bounded_wordlist.txt"
+            capped_wl.write_text("\n".join(lines[:max_entries]), encoding="utf-8")
+
+            out_json = str(Path(tmpdir) / "pp_results.jsonl")
+            safe_threads = max(1, min(int(threads), 4))
+            safe_rps = max(0.5, min(float(rate_limit_rps), 25.0))
+
+            if ctx:
+                ctx.update(
+                    executed_command=f"internal:pathplunderer.PathPlunderer(url={base_url}, wordlist={wl_p.name}, threads={safe_threads}, rate_limit={safe_rps}, no_recursion=True, crawl=False, bypass_403=False, extract_secrets=False)",
+                    tool_version="4.3",
+                    status="running",
+                )
+                ctx.log(f"Running bundled PathPlunderer v4.3 (-m dir safe profile) on {base_url} using {wl_p.name} ({len(lines[:max_entries])} entries)")
+
+            scanner = PathPlunderer(
+                url=base_url,
+                wordfile=str(capped_wl),
+                threads=safe_threads,
+                rate_limit=safe_rps,
+                auto_throttle=True,
+                proxy_url=proxy_url,
+                insecure=True,
+                timeout=8,
+                follow_redirect=False,
+                bypass_403=False,
+                bypass_only=False,
+                wayback=False,
+                wayback_only=False,
+                extract_secrets=False,
+                extract_links=False,
+                probe=False,
+                param_mine=False,
+                crawl=False,
+                no_recursion=True,
+                smart_recurse=False,
+                quiet=True,
+                no_progress=True,
+                no_color=True,
+                no_status=True,
+                output_jsonl=out_json,
+            )
+
+            # Bridge CyberReconix TaskContext pause/resume/cancellation to PathPlunderer's threading events
+            stop_watcher = None
+            if ctx:
+                async def _watch_cancel() -> None:
+                    while True:
+                        if ctx.cancelled or ctx.engine.emergency_stopped:
+                            if hasattr(scanner, "_stop"):
+                                scanner._stop.set()
+                            if hasattr(scanner, "_pause"):
+                                scanner._pause.set()
+                            break
+                        if hasattr(scanner, "_pause"):
+                            if ctx.paused or ctx.engine.global_paused:
+                                scanner._pause.clear()
+                            else:
+                                scanner._pause.set()
+                        await asyncio.sleep(0.15)
+
+                stop_watcher = asyncio.create_task(_watch_cancel())
+
+            try:
+                await asyncio.to_thread(scanner.checkAndRun)
+            finally:
+                if stop_watcher:
+                    stop_watcher.cancel()
+            if ctx:
+                await ctx.checkpoint()
+
+            eps: List[DiscoveredEndpoint] = []
+            for r in getattr(scanner, "results", []):
+                u = str(getattr(r, "url", "") or "")
+                if u:
+                    eps.append(
+                        DiscoveredEndpoint(
+                            url=u,
+                            path=urlparse(u).path or "/",
+                            status_code=int(getattr(r, "status", 200)),
+                            content_length=int(getattr(r, "size", 0)),
+                            content_type=str(getattr(r, "content_type", "")),
+                            source_tool="pathplunderer_v4.3",
+                        )
+                    )
+            if ctx:
+                ctx.update(urls_discovered=len(eps))
+            return eps
 
     async def discover(
         self,
@@ -287,6 +403,8 @@ class DirectoryDiscoveryService:
         preference: str = "auto",
         custom_wordlist: Optional[str] = None,
         rate_limit_rps: float = 2.0,
+        threads: int = 2,
+        proxy_url: str = "",
         custom_paths: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         wl_info = detect_common_wordlist(custom_wordlist)
@@ -307,25 +425,23 @@ class DirectoryDiscoveryService:
         for tool in order:
             if ctx:
                 await ctx.checkpoint()
+
             if tool == "pathplunderer":
-                bin_path = find_pathplunderer(custom_paths.get("pathplunderer"))
-                if not bin_path:
-                    attempts.append({"tool": "pathplunderer", "status": "unavailable", "detail": "PathPlunderer not installed"})
-                    if ctx:
-                        ctx.log("PathPlunderer unavailable; falling back to next compatible tool.", level="WARN")
-                    continue
                 try:
-                    with tempfile.TemporaryDirectory(prefix="aegis_pp_") as tmpdir:
-                        out_txt = str(Path(tmpdir) / "pp_out.txt")
-                        args = build_safe_pathplunderer_command(bin_path, base_url, wordlist_path, out_txt, rate_limit_rps=rate_limit_rps)
-                        ver = (await probe_version(bin_path, ["--version"])) or "4.x"
-                        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=300.0, tool_version=ver)
-                        if res.exit_code == 0:
-                            eps = self._parse_pathplunderer_output(tmpdir, base_url, res.stdout)
-                            return {"tool_used": "pathplunderer", "wordlist": wl_info, "attempts": attempts, "endpoints": eps, "execution": res}
-                        attempts.append({"tool": "pathplunderer", "status": "failed", "detail": f"Exit code {res.exit_code}"})
+                    eps = await self._run_internal_pathplunderer(
+                        ctx,
+                        base_url,
+                        wordlist_path,
+                        rate_limit_rps=rate_limit_rps,
+                        threads=threads,
+                        proxy_url=proxy_url,
+                    )
+                    attempts.append({"tool": "pathplunderer", "status": "completed", "detail": f"Found {len(eps)} endpoints"})
+                    return {"tool_used": "pathplunderer", "wordlist": wl_info, "attempts": attempts, "endpoints": eps, "execution": None}
                 except Exception as exc:
                     attempts.append({"tool": "pathplunderer", "status": "failed", "detail": str(exc)})
+                    if ctx:
+                        ctx.log(f"PathPlunderer encountered error ({exc}); falling back to next compatible tool.", level="WARN")
 
             elif tool == "gobuster":
                 bin_path = find_gobuster(custom_paths.get("gobuster"))
@@ -333,12 +449,13 @@ class DirectoryDiscoveryService:
                     attempts.append({"tool": "gobuster", "status": "unavailable", "detail": "Gobuster not installed"})
                     continue
                 try:
-                    with tempfile.TemporaryDirectory(prefix="aegis_gb_") as tmpdir:
-                        args = build_safe_gobuster_command(bin_path, base_url, wordlist_path, rate_limit_rps=rate_limit_rps)
+                    with tempfile.TemporaryDirectory(prefix="cyberreconix_gb_") as tmpdir:
+                        args = build_safe_gobuster_command(bin_path, base_url, wordlist_path, rate_limit_rps=rate_limit_rps, threads=threads)
                         ver = (await probe_version(bin_path, ["version"])) or "unknown"
                         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=300.0, tool_version=ver)
                         if res.exit_code == 0:
                             eps = self._parse_gobuster_output(res.stdout, base_url)
+                            attempts.append({"tool": "gobuster", "status": "completed", "detail": f"Found {len(eps)} endpoints"})
                             return {"tool_used": "gobuster", "wordlist": wl_info, "attempts": attempts, "endpoints": eps, "execution": res}
                         attempts.append({"tool": "gobuster", "status": "failed", "detail": f"Exit code {res.exit_code}"})
                 except Exception as exc:
@@ -350,12 +467,13 @@ class DirectoryDiscoveryService:
                     attempts.append({"tool": "feroxbuster", "status": "unavailable", "detail": "Feroxbuster not installed"})
                     continue
                 try:
-                    with tempfile.TemporaryDirectory(prefix="aegis_fx_") as tmpdir:
-                        args = build_safe_feroxbuster_command(bin_path, base_url, wordlist_path, rate_limit_rps=rate_limit_rps)
+                    with tempfile.TemporaryDirectory(prefix="cyberreconix_fx_") as tmpdir:
+                        args = build_safe_feroxbuster_command(bin_path, base_url, wordlist_path, rate_limit_rps=rate_limit_rps, threads=threads)
                         ver = (await probe_version(bin_path, ["--version"])) or "unknown"
                         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=300.0, tool_version=ver)
                         if res.exit_code == 0:
                             eps = self._parse_ferox_output(res.stdout)
+                            attempts.append({"tool": "feroxbuster", "status": "completed", "detail": f"Found {len(eps)} endpoints"})
                             return {"tool_used": "feroxbuster", "wordlist": wl_info, "attempts": attempts, "endpoints": eps, "execution": res}
                         attempts.append({"tool": "feroxbuster", "status": "failed", "detail": f"Exit code {res.exit_code}"})
                 except Exception as exc:
@@ -363,36 +481,13 @@ class DirectoryDiscoveryService:
 
             elif tool == "builtin":
                 if ctx:
-                    ctx.log(f"Running built-in rate-governed directory discovery using wordlist ({wl_info['source']}: {wordlist_path})")
+                    ctx.log(f"Running built-in rate-governed directory discovery ({wl_info['source']}: {wordlist_path})")
                     ctx.update(executed_command=f"builtin_safe_dir --url {base_url} --wordlist {wordlist_path} --rate {rate_limit_rps}/s", status="running")
-                eps = await self.builtin.scan(ctx, base_url, wordlist_path, rate_limit_rps=rate_limit_rps)
+                eps = await self.builtin.scan(ctx, base_url, wordlist_path, rate_limit_rps=rate_limit_rps, proxy_url=proxy_url)
                 attempts.append({"tool": "builtin_safe_dir", "status": "completed", "detail": f"Found {len(eps)} endpoints"})
                 return {"tool_used": "builtin_safe_dir", "wordlist": wl_info, "attempts": attempts, "endpoints": eps, "execution": None}
 
         return {"tool_used": "none", "wordlist": wl_info, "attempts": attempts, "endpoints": [], "execution": None}
-
-    @staticmethod
-    def _parse_pathplunderer_output(tmpdir: str, base_url: str, stdout: str) -> List[DiscoveredEndpoint]:
-        eps: List[DiscoveredEndpoint] = []
-        for jf in Path(tmpdir).glob("*.json"):
-            try:
-                data = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
-                items = data if isinstance(data, list) else data.get("results", [])
-                for item in items:
-                    u = str(item.get("url", ""))
-                    if u:
-                        eps.append(
-                            DiscoveredEndpoint(
-                                url=u,
-                                path=urlparse(u).path or "/",
-                                status_code=int(item.get("status", 200)),
-                                content_length=int(item.get("length", 0)),
-                                source_tool="pathplunderer",
-                            )
-                        )
-            except Exception:
-                continue
-        return eps
 
     @staticmethod
     def _parse_gobuster_output(stdout: str, base_url: str) -> List[DiscoveredEndpoint]:

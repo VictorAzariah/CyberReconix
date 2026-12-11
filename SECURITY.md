@@ -1,18 +1,15 @@
 # Security Policy
 
-## Scope & Authorized Use
+## Authorized Use & Guardrails
 
-AegisScope is designed exclusively for authorized security posture assessments of systems owned by the operator or covered by explicit written authorization.
+CyberReconix is strictly intended for authorized security assessments on owned assets or targets with explicit written permission.
 
-### Built-in Safety Guardrails
+1. **Localhost Binding**: Frontend and backend services bind to `127.0.0.1` by default (`127.0.0.1:3000` and `127.0.0.1:8742`).
+2. **Scope Enforcement**: Every active scan checks target IP/CIDR/domain allowlists, overriding exclusions, permitted categories, and UTC testing windows before execution.
+3. **Least-Privilege Docker Workers**: Only `worker-network` receives `NET_RAW` and `NET_ADMIN` capabilities; no containers run in unrestricted `privileged` mode.
+4. **Excluded High-Risk Modules**: Automated password brute-forcing (`Hydra`, `Medusa`, XML-RPC password attacks), SQL injection exploit automation (`SQLMap`), lateral movement (`NetExec`), 403 bypasses, denial-of-service tests, and LFI/exploit payload wordlists are excluded by design.
+5. **Credential & Secret Hygiene**: Optional OpenRouter API keys are encrypted in the OS credential vault (Windows DPAPI or `0o600` POSIX permissions), never stored in browser `localStorage`, and automatically redacted from logs, console output, and exported reports.
 
-1. **Localhost Management Binding**: The FastAPI dashboard binds strictly to `127.0.0.1` by default.
-2. **Pre-Execution Scope Enforcement**: Every active check validates target IPs, CIDRs, domains, exclusion lists, assessment categories, and testing windows before execution.
-3. **Unverified Discovery Staging**: Passive discovery results in Enterprise Intelligence and Subdomain modules are staged as `unverified` and cannot be actively scanned until reviewed and explicitly promoted to scope.
-4. **Conservative Rate Defaults**: Active scans enforce global and per-host token-bucket limits (`HostRateGovernor`) and bounded task concurrency.
-5. **Excluded Offensive Capabilities**: Automated credential brute-forcing (`Hydra`, `Medusa`, XML-RPC password attacks), exploitation, fuzzing, 403 bypasses, denial-of-service checks, and third-party cloud bucket brute-forcing are disabled and excluded.
-6. **Secret Protection**: Optional OpenRouter API keys are encrypted via Windows DPAPI (`CryptProtectData`) on Windows or `0o600` restricted vaults on POSIX, never stored in browser `localStorage`, and automatically redacted from logs and generated reports.
+## Reporting Vulnerabilities
 
-## Reporting a Vulnerability in AegisScope
-
-If you discover a security vulnerability inside AegisScope itself (e.g., command injection, scope bypass, path traversal, or secret leakage), please report it privately via GitHub Security Advisories or directly to the repository owner before public disclosure.
+Please report any security issues in CyberReconix privately via GitHub Security Advisories on `VictorAzariah/CyberReconix`.

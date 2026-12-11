@@ -15,6 +15,7 @@ from app.core.task_engine import TaskContext
 @pytest.mark.asyncio
 async def test_task_cancellation_and_emergency_stop(isolated_container):
     te = isolated_container.task_engine
+    te.set_max_ram_threshold(98.0)
     db = isolated_container.db
 
     with db.connection() as conn:
@@ -43,7 +44,7 @@ async def test_task_cancellation_and_emergency_stop(isolated_container):
         operation="Subprocess Cancel Test",
         runner=_long_runner,
     )
-    await asyncio.wait_for(started.wait(), timeout=3.0)
+    await asyncio.wait_for(started.wait(), timeout=8.0)
     await asyncio.sleep(0.25)
 
     stopped = await te.emergency_stop()

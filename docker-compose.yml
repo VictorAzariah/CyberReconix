@@ -1,0 +1,213 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cyberreconix-postgres
+    labels:
+      com.cyberreconix.service: "postgres"
+    environment:
+      POSTGRES_DB: cyberreconix
+      POSTGRES_USER: cyberreconix
+      POSTGRES_PASSWORD: ${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cyberreconix -d cyberreconix"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 512m
+
+  redis:
+    image: redis:7-alpine
+    container_name: cyberreconix-redis
+    labels:
+      com.cyberreconix.service: "redis"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 256m
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    container_name: cyberreconix-backend
+    labels:
+      com.cyberreconix.service: "backend"
+    environment:
+      CYBERRECONIX_DOCKER: "1"
+      CYBERRECONIX_DATA_DIR: /data
+      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
+      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8742:8742"
+    volumes:
+      - cyberreconix_data:/data
+      - wordlists_data:/app/wordlists
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 1024m
+
+  worker-orchestrator:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    container_name: cyberreconix-worker-orchestrator
+    labels:
+      com.cyberreconix.service: "worker-orchestrator"
+    command: ["celery", "-A", "app.core.celery_app", "worker", "-Q", "orchestrator,celery", "--concurrency=2", "--loglevel=info"]
+    environment:
+      CYBERRECONIX_DOCKER: "1"
+      CYBERRECONIX_DATA_DIR: /data
+      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
+      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+    volumes:
+      - cyberreconix_data:/data
+      - wordlists_data:/app/wordlists
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.core.celery_app inspect ping -d celery@$$(hostname) --timeout=4 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 512m
+
+  worker-network:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker-network
+    container_name: cyberreconix-worker-network
+    labels:
+      com.cyberreconix.service: "worker-network"
+    environment:
+      CYBERRECONIX_DOCKER: "1"
+      CYBERRECONIX_DATA_DIR: /data
+      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
+      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    volumes:
+      - cyberreconix_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nmap --version >/dev/null && celery -A app.core.celery_app inspect ping -d celery@$$(hostname) --timeout=4 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 512m
+
+  worker-web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker-web
+    container_name: cyberreconix-worker-web
+    labels:
+      com.cyberreconix.service: "worker-web"
+    environment:
+      CYBERRECONIX_DOCKER: "1"
+      CYBERRECONIX_DATA_DIR: /data
+      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
+      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+    volumes:
+      - cyberreconix_data:/data
+      - wordlists_data:/app/wordlists
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import pathplunderer, endpointgalaxy' && celery -A app.core.celery_app inspect ping -d celery@$$(hostname) --timeout=4 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 768m
+
+  worker-cloud:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker-cloud
+    container_name: cyberreconix-worker-cloud
+    labels:
+      com.cyberreconix.service: "worker-cloud"
+    environment:
+      CYBERRECONIX_DOCKER: "1"
+      CYBERRECONIX_DATA_DIR: /data
+      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
+      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+    volumes:
+      - cyberreconix_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "trivy --version >/dev/null && celery -A app.core.celery_app inspect ping -d celery@$$(hostname) --timeout=4 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 768m
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    container_name: cyberreconix-frontend
+    labels:
+      com.cyberreconix.service: "frontend"
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 128m
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: cyberreconix-ollama
+    labels:
+      com.cyberreconix.service: "ollama"
+    profiles:
+      - ai
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    mem_limit: 4096m
+
+volumes:
+  pg_data:
+  redis_data:
+  cyberreconix_data:
+  wordlists_data:
+  ollama_data:

@@ -1,0 +1,4 @@
+include README.md LICENSE SECURITY.md THIRD_PARTY_LICENSES.md requirements.txt
+recursive-include wordlists *
+recursive-include frontend/dist *
+recursive-include backend/vendor *.txt LICENSE *.md NOTICE_MODIFICATIONS.txt
