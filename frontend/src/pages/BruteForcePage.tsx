@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Lock, Play } from 'lucide-react'
+import { AlertTriangle, HelpCircle, Lock, Play } from 'lucide-react'
 import { api } from '../api/client'
 import { CommandPreviewPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
 import { TaskStatusBadge } from '../components/Badges'
@@ -9,10 +9,12 @@ export function BruteForcePage({
   selectedProjectId,
   onSelectProject,
   onLaunched,
+  onOpenHelp,
 }: {
   selectedProjectId: string
   onSelectProject: (id: string) => void
   onLaunched: () => void
+  onOpenHelp?: (tool: string) => void
 }) {
   const [showChecklist, setShowChecklist] = useState(false)
   const [bfTarget, setBfTarget] = useState('')
@@ -65,9 +67,25 @@ export function BruteForcePage({
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
 
       <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
-        <div className="flex items-center gap-2">
-          <Lock className="w-4 h-4 text-amber-400" />
-          <h2 className="text-sm font-semibold text-zinc-100">Execution Configuration &amp; Safeguards</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-400" />
+            <h2 className="text-sm font-semibold text-zinc-100">Execution Configuration &amp; Safeguards</h2>
+          </div>
+          {onOpenHelp && (
+            <div className="flex flex-wrap gap-1.5">
+              {['pathplunderer', 'gobuster', 'feroxbuster', 'hydra', 'medusa'].map((tool) => (
+                <button
+                  key={tool}
+                  type="button"
+                  onClick={() => onOpenHelp(tool)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#101010] border border-zinc-800 hover:border-cyan-600/60 text-zinc-300 hover:text-cyan-300"
+                >
+                  <HelpCircle className="w-3 h-3" /> {tool}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -180,7 +198,7 @@ export function BruteForcePage({
         </table>
       </div>
 
-      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="pathplunderer" defaultTarget="http://127.0.0.1:8080" />
+      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="pathplunderer" defaultTarget="http://127.0.0.1:8080" onOpenHelp={onOpenHelp} />
     </div>
   )
 }

@@ -231,6 +231,54 @@ def _build_schema_statements(is_postgres: bool) -> List[str]:
             updated_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS discovered_ports (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            assessment_run_id TEXT DEFAULT '',
+            ip_address TEXT NOT NULL,
+            port INTEGER NOT NULL,
+            protocol TEXT NOT NULL DEFAULT 'tcp',
+            state TEXT NOT NULL DEFAULT 'open',
+            nmap_service TEXT DEFAULT '',
+            nmap_version TEXT DEFAULT '',
+            web_status TEXT NOT NULL DEFAULT 'pending',
+            web_scheme TEXT DEFAULT '',
+            web_url TEXT DEFAULT '',
+            web_server TEXT DEFAULT '',
+            web_title TEXT DEFAULT '',
+            web_confidence TEXT DEFAULT 'low',
+            manual_verified INTEGER NOT NULL DEFAULT 0,
+            error_detail TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(project_id, ip_address, port, protocol)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS tool_states (
+            tool_name TEXT PRIMARY KEY,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            custom_args_json TEXT NOT NULL DEFAULT '{}',
+            last_execution TEXT DEFAULT '',
+            last_status TEXT DEFAULT '',
+            last_error TEXT DEFAULT '',
+            last_duration_sec REAL DEFAULT 0.0,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS tool_help_cache (
+            cache_key TEXT PRIMARY KEY,
+            tool_name TEXT NOT NULL,
+            subcommand TEXT NOT NULL DEFAULT '',
+            version TEXT DEFAULT '',
+            executable_path TEXT DEFAULT '',
+            help_source TEXT DEFAULT '',
+            raw_output TEXT NOT NULL DEFAULT '',
+            cached_at TEXT NOT NULL
+        )
+        """,
     ]
 
 
@@ -410,6 +458,172 @@ class Database:
                 """,
                 (key, json.dumps(value), utcnow_iso()),
             )
+
+    def upsert_discovered_port(
+        self,
+        *,
+        project_id: str,
+        assessment_run_id: str = "",
+        ip_address: str,
+        port: int,
+        protocol: str = "tcp",
+        state: str = "open",
+        nmap_service: str = "",
+        nmap_version: str = "",
+        web_status: str = "pending",
+        web_scheme: str = "",
+        web_url: str = "",
+        web_server: str = "",
+        web_title: str = "",
+        web_confidence: str = "low",
+        manual_verified: Optional[int] = None,
+        error_detail: str = "",
+    ) -> str:
+        import uuid
+
+        now = utcnow_iso()
+        pid = f"port-{uuid.uuid4().hex[:12]}"
+        mv = 0 if manual_verified is None else int(manual_verified)
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO discovered_ports (
+                    id, project_id, assessment_run_id, ip_address, port, protocol, state,
+                    nmap_service, nmap_version, web_status, web_scheme, web_url,
+                    web_server, web_title, web_confidence, manual_verified, error_detail,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_id, ip_address, port, protocol) DO UPDATE SET
+                    assessment_run_id = CASE WHEN excluded.assessment_run_id <> '' THEN excluded.assessment_run_id ELSE discovered_ports.assessment_run_id END,
+                    state = excluded.state,
+                    nmap_service = CASE WHEN excluded.nmap_service <> '' THEN excluded.nmap_service ELSE discovered_ports.nmap_service END,
+                    nmap_version = CASE WHEN excluded.nmap_version <> '' THEN excluded.nmap_version ELSE discovered_ports.nmap_version END,
+                    web_status = CASE WHEN discovered_ports.manual_verified = 1 AND excluded.manual_verified = 0 THEN discovered_ports.web_status ELSE excluded.web_status END,
+                    web_scheme = CASE WHEN excluded.web_scheme <> '' THEN excluded.web_scheme ELSE discovered_ports.web_scheme END,
+                    web_url = CASE WHEN excluded.web_url <> '' THEN excluded.web_url ELSE discovered_ports.web_url END,
+                    web_server = CASE WHEN excluded.web_server <> '' THEN excluded.web_server ELSE discovered_ports.web_server END,
+                    web_title = CASE WHEN excluded.web_title <> '' THEN excluded.web_title ELSE discovered_ports.web_title END,
+                    web_confidence = excluded.web_confidence,
+                    manual_verified = CASE WHEN excluded.manual_verified = 1 THEN 1 ELSE discovered_ports.manual_verified END,
+                    error_detail = excluded.error_detail,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    pid, project_id, assessment_run_id, ip_address, int(port), protocol, state,
+                    nmap_service, nmap_version, web_status, web_scheme, web_url,
+                    web_server, web_title, web_confidence, mv, error_detail, now, now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT id FROM discovered_ports WHERE project_id = ? AND ip_address = ? AND port = ? AND protocol = ?",
+                (project_id, ip_address, int(port), protocol),
+            ).fetchone()
+            return str(row["id"]) if row else pid
+
+    def list_discovered_ports(self, project_id: str, filter_mode: str = "all") -> List[Dict[str, Any]]:
+        sql = "SELECT * FROM discovered_ports WHERE project_id = ?"
+        params: List[Any] = [project_id]
+        if filter_mode == "web":
+            sql += " AND web_status = 'yes'"
+        elif filter_mode == "unidentified":
+            sql += " AND (web_status IN ('pending', 'unknown') OR nmap_service IN ('', 'unknown'))"
+        elif filter_mode == "errors":
+            sql += " AND (web_status = 'error' OR error_detail <> '')"
+        elif filter_mode == "manual_web":
+            sql += " AND manual_verified = 1 AND web_status = 'yes'"
+        sql += " ORDER BY ip_address ASC, port ASC"
+        with self.connection() as conn:
+            return rows_to_dicts(conn.execute(sql, tuple(params)).fetchall())
+
+    def record_tool_execution(
+        self,
+        tool_name: str,
+        *,
+        status: str,
+        error: str = "",
+        duration_sec: float = 0.0,
+    ) -> None:
+        now = utcnow_iso()
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO tool_states (tool_name, enabled, last_execution, last_status, last_error, last_duration_sec, updated_at)
+                VALUES (?, 1, ?, ?, ?, ?, ?)
+                ON CONFLICT(tool_name) DO UPDATE SET
+                    last_execution = excluded.last_execution,
+                    last_status = excluded.last_status,
+                    last_error = excluded.last_error,
+                    last_duration_sec = excluded.last_duration_sec,
+                    updated_at = excluded.updated_at
+                """,
+                (tool_name, now, status, (error or "")[:800], float(duration_sec), now),
+            )
+
+    def set_tool_enabled(self, tool_name: str, enabled: bool) -> None:
+        now = utcnow_iso()
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO tool_states (tool_name, enabled, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(tool_name) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at
+                """,
+                (tool_name, 1 if enabled else 0, now),
+            )
+
+    def get_tool_states(self) -> Dict[str, Dict[str, Any]]:
+        with self.connection() as conn:
+            rows = rows_to_dicts(conn.execute("SELECT * FROM tool_states").fetchall())
+        out: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            try:
+                r["custom_args"] = json.loads(r.get("custom_args_json") or "{}")
+            except Exception:
+                r["custom_args"] = {}
+            r["enabled"] = bool(r.get("enabled", 1))
+            out[r["tool_name"]] = r
+        return out
+
+    def get_cached_tool_help(self, cache_key: str) -> Optional[Dict[str, Any]]:
+        with self.connection() as conn:
+            return row_to_dict(conn.execute("SELECT * FROM tool_help_cache WHERE cache_key = ?", (cache_key,)).fetchone())
+
+    def save_cached_tool_help(
+        self,
+        *,
+        cache_key: str,
+        tool_name: str,
+        subcommand: str,
+        version: str,
+        executable_path: str,
+        help_source: str,
+        raw_output: str,
+    ) -> Dict[str, Any]:
+        now = utcnow_iso()
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO tool_help_cache (cache_key, tool_name, subcommand, version, executable_path, help_source, raw_output, cached_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    version = excluded.version,
+                    executable_path = excluded.executable_path,
+                    help_source = excluded.help_source,
+                    raw_output = excluded.raw_output,
+                    cached_at = excluded.cached_at
+                """,
+                (cache_key, tool_name, subcommand, version, executable_path, help_source, raw_output, now),
+            )
+        return {
+            "cache_key": cache_key,
+            "tool_name": tool_name,
+            "subcommand": subcommand,
+            "version": version,
+            "executable_path": executable_path,
+            "help_source": help_source,
+            "raw_output": raw_output,
+            "cached_at": now,
+        }
 
 
 def row_to_dict(row: Any) -> Optional[Dict[str, Any]]:

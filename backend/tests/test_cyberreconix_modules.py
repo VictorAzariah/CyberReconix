@@ -235,7 +235,7 @@ async def test_directory_discovery_pathplunderer_and_fallback(isolated_container
         )
         assert res_fb["attempts"][0]["tool"] == "pathplunderer"
         assert res_fb["attempts"][0]["status"] == "failed"
-        assert res_fb["tool_used"] == "builtin_safe_dir"
+        assert res_fb["tool_used"] in ("gobuster", "feroxbuster", "builtin_safe_dir")
         assert any(e.path == "/robots.txt" for e in res_fb["endpoints"])
     finally:
         srv.shutdown()

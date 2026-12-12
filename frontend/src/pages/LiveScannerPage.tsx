@@ -1,8 +1,21 @@
 import { useEffect, useState } from 'react'
-import { OctagonX, Pause, Play, Square, Terminal } from 'lucide-react'
+import { HelpCircle, OctagonX, Pause, Play, Square, Terminal } from 'lucide-react'
 import { api } from '../api/client'
 import { TaskStatusBadge } from '../components/Badges'
 import type { ScanTask } from '../types'
+
+const PIPELINE_STAGES = [
+  { key: 'port', label: '1. Port Enum', match: ['phase1', 'tcp', 'udp'] },
+  { key: 'service', label: '2. Service ID', match: ['service_enum', 'phase3_service'] },
+  { key: 'protocol', label: '3. Protocol Audits', match: ['network_protocol', 'phase3b'] },
+  { key: 'webdet', label: '4. All-Port Web Detect', match: ['phase4_web', 'web_service_detect'] },
+  { key: 'httpx', label: '5. HTTP Probing', match: ['stage1_http', 'web_config'] },
+  { key: 'nuclei', label: '6. Nuclei Safe', match: ['nuclei'] },
+  { key: 'path', label: '7. PathPlunderer', match: ['stage3_pathplunderer', 'directory_discovery'] },
+  { key: 'katana', label: '8. Katana Crawl', match: ['katana'] },
+  { key: 'wapiti', label: '9. Wapiti / OFFAT', match: ['wapiti', 'offat'] },
+  { key: 'findings', label: '10. Findings & Evidence', match: ['complete', 'consolidation'] },
+]
 
 function formatElapsed(start?: string | null, end?: string | null): string {
   if (!start) return '0s'
@@ -14,7 +27,26 @@ function formatElapsed(start?: string | null, end?: string | null): string {
   return m > 0 ? `${m}m ${rem}s` : `${rem}s`
 }
 
-export function LiveScannerPage() {
+function guessPrimaryTool(rawTool: string): string {
+  const first = rawTool.split('+')[0].trim().toLowerCase()
+  if (first.includes('nmap')) return 'nmap'
+  if (first.includes('katana')) return 'katana'
+  if (first.includes('wapiti')) return 'wapiti'
+  if (first.includes('offat')) return 'offat'
+  if (first.includes('pathplunderer')) return 'pathplunderer'
+  if (first.includes('nuclei')) return 'nuclei'
+  if (first.includes('endpoint')) return 'endpoint_galaxy'
+  if (first.includes('trivy')) return 'trivy'
+  return 'nmap'
+}
+
+export function LiveScannerPage({
+  onOpenHelp,
+  onNavigate,
+}: {
+  onOpenHelp?: (tool: string) => void
+  onNavigate?: (tab: string) => void
+}) {
   const [tasks, setTasks] = useState<ScanTask[]>([])
   const [selectedTaskId, setSelectedTaskId] = useState<string>('')
   const [logs, setLogs] = useState<Array<{ id: number; timestamp: string; level: string; message: string }>>([])
@@ -43,14 +75,22 @@ export function LiveScannerPage() {
     api.getTaskLogs(selectedTaskId).then(setLogs).catch(() => {})
   }, [selectedTaskId, tasks])
 
+  const selectedTask = tasks.find((x) => x.id === selectedTaskId)
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Live Scanner & Process Control</h1>
-          <p className="text-xs text-zinc-400">Real-time task execution telemetry, terminal output, pause/resume, cancellation, and emergency stop.</p>
+          <h1 className="text-xl font-semibold text-zinc-100">Live Scanner &amp; Multi-Tool Pipeline Telemetry</h1>
+          <p className="text-xs text-zinc-400">Real-time execution stages, terminal streams, help inspection, pause/resume, and cancellation.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button onClick={() => onNavigate?.('vulnerabilities')} className="px-3 py-1.5 rounded bg-[#101010] border border-zinc-700 text-xs text-cyan-300">
+            View Findings
+          </button>
+          <button onClick={() => onNavigate?.('evidence')} className="px-3 py-1.5 rounded bg-[#101010] border border-zinc-700 text-xs text-emerald-300">
+            View Evidence
+          </button>
           <button onClick={() => api.globalPause().then(refresh)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-900/60 hover:bg-amber-800 border border-amber-700 text-xs text-amber-200">
             <Pause className="w-3.5 h-3.5" /> Global Pause
           </button>
@@ -63,11 +103,40 @@ export function LiveScannerPage() {
         </div>
       </div>
 
+      {/* Multi-Tool Execution Pipeline Strip */}
+      <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-3">
+        <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+          Execution Pipeline {selectedTask ? `(${selectedTask.phase} • ${selectedTask.status})` : ''}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-1.5 text-[11px]">
+          {PIPELINE_STAGES.map((st) => {
+            const pLow = (selectedTask?.phase || '').toLowerCase()
+            const active = selectedTask && st.match.some((m) => pLow.includes(m))
+            const done = selectedTask?.status === 'completed'
+            return (
+              <div
+                key={st.key}
+                className={`px-2 py-1.5 rounded border text-center truncate ${
+                  active
+                    ? 'bg-cyan-950/60 border-cyan-500 text-cyan-300 font-semibold'
+                    : done
+                      ? 'bg-emerald-950/30 border-emerald-800/60 text-emerald-300'
+                      : 'bg-[#050505] border-zinc-800 text-zinc-500'
+                }`}
+                title={st.label}
+              >
+                {st.label}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-6 space-y-2.5 max-h-[680px] overflow-auto pr-1">
           {tasks.length === 0 && (
             <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-6 text-center text-xs text-zinc-400">
-              No scan tasks found. Launch an assessment from New Scan to view live progress.
+              No scan tasks found. Launch an assessment from Network or Web Assessment to view live progress.
             </div>
           )}
           {tasks.map((t) => {
@@ -88,10 +157,23 @@ export function LiveScannerPage() {
                       Target: <span className="font-mono text-zinc-200">{t.target}</span> &bull; Tool: <span className="text-cyan-300">{t.tool}</span>
                     </div>
                   </div>
-                  <TaskStatusBadge status={t.status} />
+                  <div className="flex items-center gap-1.5">
+                    {onOpenHelp && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onOpenHelp(guessPrimaryTool(t.tool))
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#101010] border border-zinc-700 text-cyan-300 text-[10px]"
+                        title="Open tool help"
+                      >
+                        <HelpCircle className="w-3 h-3" /> Help
+                      </button>
+                    )}
+                    <TaskStatusBadge status={t.status} />
+                  </div>
                 </div>
 
-                {/* Progress Bar (honest indeterminate when unmeasurable) */}
                 <div>
                   <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
                     <span>Phase: {t.phase}</span>
@@ -153,15 +235,15 @@ export function LiveScannerPage() {
               <Terminal className="w-4 h-4 text-cyan-400" />
               Terminal Stream {selectedTaskId ? `(${selectedTaskId})` : ''}
             </div>
-            {selectedTaskId && (
+            {selectedTask && (
               <span className="text-[11px] font-mono text-zinc-400 truncate max-w-xs">
-                {tasks.find((x) => x.id === selectedTaskId)?.executed_command || ''}
+                {selectedTask.executed_command || ''}
               </span>
             )}
           </div>
           <div className="flex-1 bg-[#050505] border border-zinc-800/80 rounded p-3 font-mono text-[11px] overflow-auto space-y-1">
             {logs.length === 0 ? (
-              <div className="text-zinc-500">Select a task to view structured command & output logs.</div>
+              <div className="text-zinc-500">Select a task to view structured command &amp; output logs.</div>
             ) : (
               logs.map((l) => (
                 <div

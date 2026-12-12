@@ -38,13 +38,18 @@ class DockerService:
             for c in containers:
                 state = c.attrs.get("State") or {}
                 health = (state.get("Health") or {}).get("Status", "none")
+                config_img = (c.attrs.get("Config") or {}).get("Image") or ""
+                try:
+                    img_name = c.image.tags[0] if c.image.tags else str(c.image.short_id)
+                except Exception:
+                    img_name = config_img or str(c.attrs.get("Image", ""))[:19]
                 items.append({
                     "id": c.short_id,
                     "name": c.name,
                     "service": (c.labels or {}).get("com.cyberreconix.service") or c.name,
                     "status": c.status,
                     "health": health,
-                    "image": c.image.tags[0] if c.image.tags else str(c.image.short_id),
+                    "image": img_name,
                 })
             return {
                 "docker_available": True,

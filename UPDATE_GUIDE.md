@@ -43,7 +43,7 @@ cyberreconix --update-tools --tools trivy,nmap --yes
 cyberreconix --update-tools --docker --yes
 ```
 
-- Uses official upstream installers (`apt-get`, `winget`, pinned checksum-verified GitHub releases such as Trivy `v0.77.0` `sha256sum -c`).
+- Uses official upstream installers (`apt-get`, `winget`, pinned checksum-verified GitHub releases such as `Trivy v0.77.0`, `Nuclei v3.11.1`, `Katana v1.9.0`, `httpx v1.13.1`, `Subfinder v2.17.0`, `dnsx v1.3.1`, and `Gobuster v3.8.2` verified with `sha256sum -c`).
 - Individual tool update failures are recorded cleanly in `task_logs/tool_updates.log` without aborting remaining tools.
 
 ## Backup & Restore Scan History

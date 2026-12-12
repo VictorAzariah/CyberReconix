@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import assets, findings, projects, scans
+from app.api import assets, burp, findings, projects, scans
 from app.api.tools_reports_ai_settings import ai_router, docker_router, reports_router, settings_router, tools_router
 from app.config import APP_NAME, APP_TAGLINE, APP_VERSION, FRONTEND_DIST_DIR, get_os_info
 from app.container import AppContainer
@@ -64,6 +64,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     app.include_router(scans.router)
     app.include_router(assets.router)
     app.include_router(findings.router)
+    app.include_router(burp.router)
     app.include_router(tools_router)
     app.include_router(docker_router)
     app.include_router(reports_router)

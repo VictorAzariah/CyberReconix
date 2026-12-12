@@ -36,22 +36,25 @@ def find_httpx_bin(custom_path: Optional[str] = None) -> Optional[str]:
 
     extras = [Path(custom_path)] if custom_path else []
     extras.extend([
-        Path.home() / "go" / "bin" / ("httpx.exe" if platform.system() == "Windows" else "httpx"),
         Path("/usr/bin/httpx-toolkit"),
+        Path("/usr/local/bin/httpx"),
+        Path.home() / "go" / "bin" / ("httpx.exe" if platform.system() == "Windows" else "httpx"),
     ])
-    candidate = find_executable(["httpx", "httpx.exe", "httpx-toolkit"], extras)
-    if not candidate:
-        return None
-    # Distinguish ProjectDiscovery Go `httpx` from Python's pip `httpx` CLI ("The httpx command line")
-    try:
-        proc = subprocess.run([candidate, "-version"], capture_output=True, text=True, timeout=3.0)
-        combined = (proc.stdout + proc.stderr).lower()
-        if "the httpx command line" in combined or "usage: httpx" in combined:
-            return None
-        if "projectdiscovery" in combined or "current version" in combined or proc.returncode == 0:
-            return candidate
-    except Exception:
-        pass
+    names_to_try = [["httpx-toolkit"], ["httpx"], ["httpx.exe"]]
+    for name_group in names_to_try:
+        candidate = find_executable(name_group, extras)
+        if not candidate:
+            continue
+        # Distinguish ProjectDiscovery Go `httpx` from Python's pip `httpx` CLI
+        try:
+            proc = subprocess.run([candidate, "-version"], capture_output=True, text=True, timeout=3.0)
+            combined = (proc.stdout + proc.stderr).lower()
+            if "the httpx command line" in combined or "usage: httpx" in combined:
+                continue
+            if "projectdiscovery" in combined or "current version" in combined or proc.returncode == 0:
+                return candidate
+        except Exception:
+            continue
     return None
 
 
@@ -174,6 +177,28 @@ def build_validated_custom_command(tool: str, target: str, options: Dict[str, An
     elif tool == "zap":
         b = find_zap_bin() or "zap-baseline.py"
         args = [b, "-t", t, "-m", "3", "-I"]
+    elif tool == "katana":
+        from app.adapters.katana_adapter import build_safe_katana_command, find_katana
+        b = find_katana() or "katana"
+        args = build_safe_katana_command(b, t, depth=int(options.get("depth", 2)), rate_limit_rps=min(rate, 10.0))
+    elif tool == "wapiti":
+        from app.adapters.wapiti_adapter import build_safe_wapiti_command, find_wapiti
+        b = find_wapiti() or "wapiti"
+        args = build_safe_wapiti_command(b, t, "wapiti.json", modules=options.get("modules"), approve_intrusive=False)
+    elif tool == "offat":
+        from app.adapters.offat_adapter import find_offat
+        b = find_offat() or "offat"
+        args = [b, "-f", str(options.get("spec_file") or "openapi.json"), "--server", t, "-of", "json", "-o", "offat.json"]
+    elif tool == "ssh_audit":
+        args = ["ssh-audit", "-j", "-p", str(int(options.get("port", 22))), t]
+    elif tool == "sslscan":
+        args = ["sslscan", "--no-colour", f"{t}:{int(options.get('port', 443))}"]
+    elif tool == "subfinder":
+        args = ["subfinder", "-d", t, "-oJ", "-silent"]
+    elif tool == "dnsx":
+        args = ["dnsx", "-d", t, "-a", "-aaaa", "-cname", "-mx", "-ns", "-txt", "-resp", "-json", "-silent"]
+    elif tool == "whatweb":
+        args = ["whatweb", "-a", "1", "--color=never", "--log-json=-", t]
     else:
         raise ValueError(f"Unsupported tool: {tool}")
 

@@ -1,13 +1,26 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Container, DownloadCloud, RefreshCw, RotateCcw, Terminal, XCircle } from 'lucide-react'
+import { CheckCircle2, Container, DownloadCloud, HelpCircle, RefreshCw, RotateCcw, Search, Shield, Terminal, XCircle } from 'lucide-react'
 import { api } from '../api/client'
-import type { DockerStatus, ToolsSummary } from '../types'
+import type { BurpConfig, DockerStatus, ToolsSummary } from '../types'
 
-export function ToolManagerPage() {
+const CATEGORY_FILTERS = [
+  'all', 'network', 'web', 'api', 'cloud', 'dns', 'tls', 'reconnaissance', 'active_directory', 'brute_force', 'reporting',
+]
+
+export function ToolManagerPage({
+  onOpenHelp,
+  onNavigate,
+}: {
+  onOpenHelp?: (tool: string) => void
+  onNavigate?: (tab: string) => void
+}) {
   const [summary, setSummary] = useState<ToolsSummary | null>(null)
   const [dockerStatus, setDockerStatus] = useState<DockerStatus | null>(null)
+  const [burpCfg, setBurpCfg] = useState<BurpConfig | null>(null)
   const [selectedContainer, setSelectedContainer] = useState('')
   const [containerLogs, setContainerLogs] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('all')
+  const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [updateMsg, setUpdateMsg] = useState('')
@@ -15,9 +28,10 @@ export function ToolManagerPage() {
   const load = async (envProbes = true) => {
     setLoading(true)
     try {
-      const [ts, ds] = await Promise.all([api.checkTools(envProbes), api.getDockerStatus()])
+      const [ts, ds, bc] = await Promise.all([api.checkTools(envProbes), api.getDockerStatus(), api.getBurpConfig()])
       setSummary(ts)
       setDockerStatus(ds)
+      setBurpCfg(bc)
       if (!selectedContainer && ds.containers[0]) {
         setSelectedContainer(ds.containers[0].name)
       }
@@ -35,13 +49,20 @@ export function ToolManagerPage() {
     api.getDockerLogs(selectedContainer).then((r) => setContainerLogs(r.logs || r.error || '')).catch(() => {})
   }, [selectedContainer, dockerStatus])
 
+  const filteredTools = (summary?.tools || []).filter((t) => {
+    const matchCat = categoryFilter === 'all' || t.category === categoryFilter || (t.categories || []).includes(categoryFilter)
+    const q = searchQuery.trim().toLowerCase()
+    const matchQ = !q || t.name.toLowerCase().includes(q) || t.display_name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)
+    return matchCat && matchQ
+  })
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Tool Manager, Cross-Environment Status &amp; Docker Health</h1>
+          <h1 className="text-xl font-semibold text-zinc-100">Tool Manager, Help &amp; Docker Infrastructure</h1>
           <p className="text-xs text-zinc-400">
-            Read-only health verification (`--check-tool-status`), safe package updates (`--update-tools`), PathPlunderer wordlists, and live Docker workers.
+            Manage 36 integrated tools, inspect live CLI `--help` documentation, toggle tool participation, and monitor Docker workers.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -80,90 +101,167 @@ export function ToolManagerPage() {
 
       {summary && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-2 text-xs">
-              <h2 className="text-sm font-semibold text-zinc-100">Built-in CyberReconix Engines (Always Active)</h2>
-              {summary.builtin_modules.map((m) => (
-                <div key={m.name} className="flex items-start justify-between gap-3 bg-[#050505] border border-zinc-800/80 rounded p-2.5">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-mono text-emerald-400">{m.name}</div>
-                    <div className="text-zinc-400 break-words">{m.description}</div>
-                  </div>
-                  <span className="shrink-0 px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/50 text-[10px] uppercase">Active</span>
-                </div>
-              ))}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-2">
+              <h2 className="text-sm font-semibold text-zinc-100">Platform &amp; Bundled Wordlists ({summary.wordlists_count ?? 0})</h2>
+              <div><strong className="text-zinc-300">Host OS:</strong> {summary.platform} &bull; <strong className="text-zinc-300">Source:</strong> {summary.wordlist.source || 'none'}</div>
+              <div className="break-all font-mono text-[11px] text-cyan-300">{summary.wordlist.path || 'Not found'}</div>
             </div>
-            <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-2 text-xs">
-              <h2 className="text-sm font-semibold text-zinc-100">Platform &amp; Bundled PathPlunderer Wordlists ({summary.wordlists_count ?? 0})</h2>
-              <div className="bg-[#050505] border border-zinc-800 rounded p-3 space-y-1.5">
-                <div><strong className="text-zinc-300">Host OS:</strong> {summary.platform}</div>
-                <div><strong className="text-zinc-300">Default Wordlist Source:</strong> {summary.wordlist.source || 'none'}</div>
-                <div className="break-all"><strong className="text-zinc-300">Active common.txt Path:</strong> <span className="font-mono text-cyan-300">{summary.wordlist.path || 'Not found'}</span></div>
+
+            <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
+                  <Shield className="w-4 h-4 text-amber-400" /> Burp Suite Integration
+                </h2>
+                <span className={`px-2 py-0.5 rounded border text-[10px] ${
+                  burpCfg?.enabled ? 'bg-emerald-950/60 border-emerald-600 text-emerald-300' : 'bg-[#050505] border-zinc-700 text-zinc-400'
+                }`}>
+                  {burpCfg?.enabled ? 'ENABLED' : 'DISABLED'}
+                </span>
               </div>
-              <p className="text-zinc-400">
-                Bundled wordlists include PathPlunderer directory, API, tech-stack, and subdomain discovery lists. Offensive LFI/fuzz payload lists are excluded by safety policy, and existing custom local PathPlunderer/EndpointGalaxy code is preserved across updates.
-              </p>
+              <div className="text-zinc-400">
+                Proxy: <span className="font-mono text-zinc-200">{burpCfg?.proxy_host}:{burpCfg?.proxy_port}</span>
+                {burpCfg?.detected_install?.installed && ` | ${burpCfg.detected_install.edition} v${burpCfg.detected_install.version}`}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => onNavigate?.('burp')}
+                  className="px-2.5 py-1 rounded bg-[#101010] border border-zinc-700 text-cyan-300"
+                >
+                  Configure Burp Bridge
+                </button>
+                <button
+                  onClick={() => onOpenHelp?.('burpsuite')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#101010] border border-zinc-700 text-zinc-200"
+                >
+                  <HelpCircle className="w-3 h-3 text-cyan-400" /> Help
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-1.5">
+              <h2 className="text-sm font-semibold text-zinc-100">Built-in Core Engines</h2>
+              <div className="text-zinc-400">
+                ScopeEngine, 25+ Protocol NetworkAssessor, All-Port WebAssessor, PathPlunderer v4.3, EndpointGalaxy v4.2.0, Deterministic Severity Engine, HTML/DOCX/PDF Reports.
+              </div>
             </div>
           </div>
 
-          <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg overflow-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#050505] text-zinc-400 border-b border-zinc-800">
-                <tr>
-                  <th className="p-3">Tool</th>
-                  <th className="p-3">Host Status</th>
-                  <th className="p-3">Version / Pinned</th>
-                  <th className="p-3">Method / Deps</th>
-                  <th className="p-3">Docker / Kali WSL</th>
-                  <th className="p-3">Path / Compatibility</th>
-                  <th className="p-3">Official Install Command</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/70">
-                {summary.tools.map((t) => (
-                  <tr key={t.name} className="hover:bg-[#101010]">
-                    <td className="p-3">
-                      <div className="font-semibold text-zinc-100">{t.display_name}</div>
-                      <div className="text-[11px] text-zinc-400">{t.mandatory ? 'Bundled / Core' : 'Optional'} &bull; {t.description}</div>
-                    </td>
-                    <td className="p-3">
-                      {t.installed ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
-                          <CheckCircle2 className="w-4 h-4" /> {t.health_status || 'healthy'}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
-                          <XCircle className="w-4 h-4" /> Missing
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3 font-mono text-zinc-300">
-                      <div>{t.version || '-'}</div>
-                      <div className="text-[10px] text-zinc-500">Pinned: {t.pinned_verified_version || t.latest_known_version}</div>
-                    </td>
-                    <td className="p-3 text-[11px] text-zinc-300">
-                      <div>{t.install_method || '-'}</div>
-                      <div className="text-zinc-500">{t.dependency_status || '-'}</div>
-                    </td>
-                    <td className="p-3 text-[11px]">
-                      <div className={t.docker_available ? 'text-emerald-400' : 'text-zinc-400'}>
-                        Docker: {t.docker_available ? 'Running' : (t.docker_image_service || 'Host only')}
-                      </div>
-                      <div className={t.kali_wsl_available ? 'text-cyan-400' : 'text-zinc-500'}>
-                        Kali WSL: {t.kali_wsl_available === true ? 'Installed' : t.kali_wsl_available === false ? 'Not installed' : '-'}
-                      </div>
-                    </td>
-                    <td className="p-3">
-                      <div className="font-mono text-[11px] text-cyan-300 break-all">{t.executable_path || 'Not detected'}</div>
-                      <div className="text-[11px] text-zinc-400 mt-0.5">{t.compatibility_note}</div>
-                    </td>
-                    <td className="p-3 font-mono text-[11px] text-zinc-300 max-w-xs break-words">
-                      {summary.platform === 'Windows' ? t.install_instructions.windows : t.install_instructions.linux}
-                    </td>
-                  </tr>
+          <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {CATEGORY_FILTERS.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`px-2.5 py-1 rounded border text-[11px] uppercase ${
+                      categoryFilter === cat
+                        ? 'bg-cyan-950/60 border-cyan-500 text-cyan-300 font-semibold'
+                        : 'bg-[#050505] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {cat.replace('_', ' ')}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+              <div className="relative w-64">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-2" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search tools by name or purpose..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded bg-[#050505] border border-zinc-800 text-zinc-100 focus:border-cyan-500 outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#050505] text-zinc-400 border-b border-zinc-800">
+                  <tr>
+                    <th className="p-3">Tool &amp; Category</th>
+                    <th className="p-3">Status &amp; Health</th>
+                    <th className="p-3">Version / Updates</th>
+                    <th className="p-3">Docker / Kali WSL</th>
+                    <th className="p-3">Execution &amp; Errors</th>
+                    <th className="p-3">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {filteredTools.map((t) => (
+                    <tr key={t.name} className="hover:bg-[#101010]">
+                      <td className="p-3 max-w-xs">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-zinc-100">{t.display_name}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-black border border-zinc-800 text-[10px] uppercase text-cyan-400">
+                            {(t.category || 'tool').replace('_', ' ')}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">{t.description}</div>
+                        <div className="text-[10px] font-mono text-zinc-500 mt-0.5 break-all">{t.executable_path || 'Not locally attached'}</div>
+                      </td>
+                      <td className="p-3">
+                        {t.installed ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> {t.health_status || 'healthy'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
+                            <XCircle className="w-3.5 h-3.5" /> Missing
+                          </span>
+                        )}
+                        <div className="text-[10px] text-zinc-500 mt-0.5">{t.install_method || '-'} &bull; Risk: {t.risk_classification || 'low'}</div>
+                      </td>
+                      <td className="p-3 font-mono text-zinc-300">
+                        <div>{t.version || '-'}</div>
+                        <div className="text-[10px] text-zinc-500">Pinned: {t.pinned_verified_version || t.latest_known_version}</div>
+                        {t.update_available && <span className="text-[10px] text-amber-400">Update available</span>}
+                      </td>
+                      <td className="p-3 text-[11px]">
+                        <div className={t.docker_available ? 'text-emerald-400' : 'text-zinc-400'}>
+                          Docker: {t.docker_available ? 'Running' : (t.docker_image_service || 'Host only')}
+                        </div>
+                        <div className={t.kali_wsl_available ? 'text-cyan-400' : 'text-zinc-500'}>
+                          Kali WSL: {t.kali_wsl_available === true ? 'Installed' : t.kali_wsl_available === false ? 'Not installed' : '-'}
+                        </div>
+                      </td>
+                      <td className="p-3 text-[11px] max-w-[200px]">
+                        {t.last_execution ? (
+                          <div>
+                            <div className={t.last_status === 'failed' ? 'text-red-400' : 'text-emerald-400'}>
+                              {t.last_status || 'ran'} ({t.last_execution.slice(0, 16).replace('T', ' ')})
+                            </div>
+                            {t.last_error && <div className="text-red-300 truncate">{t.last_error}</div>}
+                          </div>
+                        ) : (
+                          <span className="text-zinc-500">Not executed yet</span>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            onClick={() => onOpenHelp?.(t.name)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-700 text-cyan-300"
+                          >
+                            <HelpCircle className="w-3 h-3" /> Help
+                          </button>
+                          <button
+                            onClick={() => api.toggleTool(t.name, !(t.enabled ?? true)).then(() => load(false))}
+                            className={`px-2 py-1 rounded border text-[10px] font-semibold ${
+                              t.enabled ?? true
+                                ? 'bg-emerald-950/60 border-emerald-700 text-emerald-300'
+                                : 'bg-red-950/50 border-red-800 text-red-300'
+                            }`}
+                          >
+                            {(t.enabled ?? true) ? 'Enabled' : 'Disabled'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}

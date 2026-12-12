@@ -26,8 +26,6 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import uvicorn
-
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT_DIR / "backend"
 if (BACKEND_DIR / "app").is_dir() and str(BACKEND_DIR) not in sys.path:
@@ -48,12 +46,16 @@ from app.config import (  # noqa: E402
     ensure_data_directories,
     get_os_info,
 )
-from app.container import AppContainer  # noqa: E402
+
+
+def _get_container():
+    from app.container import AppContainer
+    return AppContainer()
 
 
 async def _run_check_tool_status(*, as_json: bool = False, strict: bool = False) -> int:
-    container = AppContainer()
-    report = await container.tool_manager.check_all(include_env_probes=True)
+    from app.adapters.tool_manager import ToolManager
+    report = await ToolManager().check_all(include_env_probes=True)
     if as_json:
         print(json.dumps(report, indent=2))
     else:
@@ -85,7 +87,7 @@ async def _run_check_tool_status(*, as_json: bool = False, strict: bool = False)
 
 
 async def _run_doctor(*, as_json: bool = False) -> int:
-    container = AppContainer()
+    container = _get_container()
     required_pkgs = ["fastapi", "uvicorn", "pydantic", "httpx", "dns", "docx", "reportlab", "psutil", "psycopg", "redis", "celery", "docker"]
     pkg_status = {pkg: bool(importlib.util.find_spec(pkg)) for pkg in required_pkgs}
     tools = await container.tool_manager.check_all(include_env_probes=True)
@@ -152,7 +154,7 @@ async def _run_doctor(*, as_json: bool = False) -> int:
 
 
 async def _run_update_cli(*, yes: bool = False, docker: bool = False, repo: Optional[str] = None) -> int:
-    container = AppContainer()
+    container = _get_container()
     target_slug = repo or container.updater.get_repo_slug()
     print(f"Checking updates for {APP_NAME} v{APP_VERSION} ({target_slug})...")
     status = await container.updater.check_for_updates(target_slug)
@@ -176,7 +178,7 @@ async def _run_update_cli(*, yes: bool = False, docker: bool = False, repo: Opti
 
 
 async def _run_update_tools_cli(*, tools_arg: Optional[str], docker: bool = False, yes: bool = False) -> int:
-    container = AppContainer()
+    container = _get_container()
     tool_list = [t.strip() for t in tools_arg.split(",")] if tools_arg else None
     if not yes:
         label = "Docker worker images" if docker else ("all eligible external tools" if not tool_list else ", ".join(tool_list))
@@ -191,14 +193,14 @@ async def _run_update_tools_cli(*, tools_arg: Optional[str], docker: bool = Fals
 
 
 def _run_backup(label: str) -> int:
-    container = AppContainer()
+    container = _get_container()
     info = container.updater.create_backup(label=label)
     print(json.dumps(info, indent=2))
     return 0
 
 
 def _run_restore(target: str) -> int:
-    container = AppContainer()
+    container = _get_container()
     # Safety snapshot before restoring over active data directory
     safety = container.updater.create_backup(label="pre_restore_safety")
     try:
@@ -292,6 +294,7 @@ def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: boo
 
     PID_FILE_PATH.write_text(str(os.getpid()), encoding="utf-8")
     try:
+        import uvicorn
         print(f"Starting {APP_NAME} v{APP_VERSION} ({detect_install_mode()}) at {url}")
         if open_browser:
             webbrowser.open(url)

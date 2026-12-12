@@ -1,209 +1,60 @@
 """
-Non-Destructive Network Service & DNS/TLS Misconfiguration Assessment Engine.
-Supports service checks on arbitrary/non-standard ports without assuming port numbers alone,
-and creates findings strictly when concrete supporting evidence is observed.
+Deep Non-Destructive Network Service & DNS/TLS Misconfiguration Assessment Engine:
+Supports 25+ protocol categories across ANY open TCP/UDP port using service identification
+and specialized CLI/protocol probes (SSH, SMB, NetBIOS/RPC, LDAP/LDAPS, Kerberos, RDP, WinRM,
+FTP/FTPS, NFS, Telnet, VNC, SNMP, TFTP, MySQL, PostgreSQL, MSSQL, MongoDB, Redis,
+Elasticsearch, Memcached, SMTP/POP3/IMAP, DNS, MQTT, AMQP, SIP, Docker/K8s APIs).
 """
 
 from __future__ import annotations
 
 import asyncio
-import socket
-import struct
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
 
-import dns.exception
-import dns.query
 import dns.resolver
 import dns.zone
-import httpx
+import dns.query
 
+from app.adapters.additional_tools import (
+    _find,
+    run_ldapsearch_rootdse,
+    run_rpcinfo_probe,
+    run_showmount_exports,
+    run_smbclient_anon_shares,
+    run_snmpwalk_explicit,
+    run_ssh_audit,
+    run_sslscan_audit,
+    run_testssl_audit,
+)
 from app.adapters.nmap_adapter import NmapAdapter, build_service_enum_command
 from app.core.rate_limiter import HostRateGovernor
 from app.core.scope_engine import ScopeEngine
 from app.core.task_engine import TaskContext
-
-WEAK_SSH_KEX = {"diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1"}
-WEAK_SSH_CIPHERS = {"3des-cbc", "aes128-cbc", "aes192-cbc", "aes256-cbc", "arcfour", "arcfour128", "arcfour256", "blowfish-cbc"}
-WEAK_SSH_MACS = {"hmac-md5", "hmac-md5-96", "hmac-sha1", "hmac-sha1-96"}
-
-
-def _read_ssh_name_list(buf: bytes, offset: int) -> tuple[List[str], int]:
-    if offset + 4 > len(buf):
-        return [], offset
-    length = struct.unpack(">I", buf[offset : offset + 4])[0]
-    start = offset + 4
-    end = min(len(buf), start + length)
-    raw = buf[start:end].decode("ascii", errors="ignore")
-    return ([x.strip() for x in raw.split(",") if x.strip()], end)
-
-
-def probe_ssh_algorithms(host: str, port: int = 22, timeout_sec: float = 5.0) -> Dict[str, Any]:
-    """Read SSH banner and parse SSH_MSG_KEXINIT algorithm lists passively."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout_sec) as sock:
-            banner = sock.recv(256).decode("ascii", errors="ignore").strip()
-            if not banner.startswith("SSH-"):
-                return {"is_ssh": False, "banner": banner}
-            sock.sendall(b"SSH-2.0-CyberReconix_Audit\r\n")
-            pkt = sock.recv(4096)
-            if len(pkt) < 22:
-                return {"is_ssh": True, "banner": banner, "kex_parsed": False}
-            # Packet: uint32 len | byte padding_len | byte msg_code (20=KEXINIT) | 16-byte cookie
-            msg_code = pkt[5]
-            if msg_code != 20:
-                return {"is_ssh": True, "banner": banner, "kex_parsed": False}
-            off = 22
-            kex, off = _read_ssh_name_list(pkt, off)
-            host_key, off = _read_ssh_name_list(pkt, off)
-            ciphers_c2s, off = _read_ssh_name_list(pkt, off)
-            ciphers_s2c, off = _read_ssh_name_list(pkt, off)
-            macs_c2s, off = _read_ssh_name_list(pkt, off)
-            macs_s2c, _ = _read_ssh_name_list(pkt, off)
-
-            weak_kex = sorted(set(kex) & WEAK_SSH_KEX)
-            weak_ciphers = sorted((set(ciphers_c2s) | set(ciphers_s2c)) & WEAK_SSH_CIPHERS)
-            weak_macs = sorted((set(macs_c2s) | set(macs_s2c)) & WEAK_SSH_MACS)
-            return {
-                "is_ssh": True,
-                "banner": banner,
-                "kex_parsed": True,
-                "weak_kex": weak_kex,
-                "weak_ciphers": weak_ciphers,
-                "weak_macs": weak_macs,
-            }
-    except Exception as exc:
-        return {"is_ssh": False, "error": str(exc)}
-
-
-def probe_ftp_posture(host: str, port: int = 21, timeout_sec: float = 5.0) -> Dict[str, Any]:
-    """Safely inspect FTP banner, AUTH TLS support, and single USER anonymous check."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout_sec) as sock:
-            banner = sock.recv(1024).decode("ascii", errors="ignore").strip()
-            if not banner[:3].isdigit():
-                return {"is_ftp": False, "banner": banner}
-            sock.sendall(b"FEAT\r\n")
-            feat_resp = sock.recv(2048).decode("ascii", errors="ignore").strip()
-            has_tls = "AUTH TLS" in feat_resp.upper()
-
-            sock.sendall(b"USER anonymous\r\n")
-            u_resp = sock.recv(1024).decode("ascii", errors="ignore").strip()
-            anon_allowed = False
-            p_resp = ""
-            if u_resp.startswith("331"):
-                sock.sendall(b"PASS anonymous@audit.local\r\n")
-                p_resp = sock.recv(1024).decode("ascii", errors="ignore").strip()
-                anon_allowed = p_resp.startswith("230")
-            elif u_resp.startswith("230"):
-                anon_allowed = True
-
-            try:
-                sock.sendall(b"QUIT\r\n")
-            except OSError:
-                pass
-
-            return {
-                "is_ftp": True,
-                "banner": banner,
-                "has_tls": has_tls,
-                "anonymous_allowed": anon_allowed,
-                "raw": f"Banner: {banner}\nFEAT: {feat_resp}\nUSER anonymous: {u_resp}\nPASS: {p_resp}".strip(),
-            }
-    except Exception as exc:
-        return {"is_ftp": False, "error": str(exc)}
-
-
-def probe_ldap_anonymous_bind(host: str, port: int = 389, timeout_sec: float = 5.0) -> Dict[str, Any]:
-    """
-    Send a single ASN.1 BER LDAPv3 anonymous BindRequest (empty DN and password)
-    and inspect BindResponse resultCode == 0.
-    """
-    # ASN.1 BER: SEQUENCE { INTEGER 1, [APPLICATION 0] { INTEGER 3, OCTET STRING "", [0] "" } }
-    bind_pkt = bytes.fromhex("300c020101600702010304008000")
-    try:
-        with socket.create_connection((host, port), timeout=timeout_sec) as sock:
-            sock.sendall(bind_pkt)
-            resp = sock.recv(1024)
-            # Minimal check for LDAP BindResponse tag 0x61 and ENUMERATED resultCode 0x0a 0x01 0x00
-            if len(resp) >= 7 and 0x61 in resp and b"\x0a\x01\x00" in resp:
-                return {
-                    "is_ldap": True,
-                    "anonymous_bind_accepted": True,
-                    "raw_hex": resp[:64].hex(),
-                }
-            if len(resp) >= 7 and 0x61 in resp:
-                return {"is_ldap": True, "anonymous_bind_accepted": False, "raw_hex": resp[:64].hex()}
-            return {"is_ldap": False}
-    except Exception as exc:
-        return {"is_ldap": False, "error": str(exc)}
-
-
-def probe_smb_posture(host: str, port: int = 445, timeout_sec: float = 5.0) -> Dict[str, Any]:
-    """
-    Send a single safe SMB Negotiate Protocol packet to inspect SMBv1 support and
-    whether SMB2/3 message signing is required.
-    """
-    # SMB2 Negotiate request (SMBv2 dialects 0x0202, 0x0210, 0x0300) wrapped in 4-byte NetBIOS header (106 bytes)
-    smb2_neg = (
-        b"\x00\x00\x00\x6a"
-        b"\xfeSMB\x40\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00"
-        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-        b"\x24\x00\x03\x00\x01\x00\x00\x00\x7f\x00\x00\x00"
-        + (b"\x00" * 16)
-        + (b"\x00" * 8)
-        + b"\x02\x02\x10\x02\x00\x03"
-    )
-    try:
-        with socket.create_connection((host, port), timeout=timeout_sec) as sock:
-            sock.sendall(smb2_neg)
-            resp = sock.recv(2048)
-            if len(resp) < 72 or resp[4:8] != b"\xfeSMB":
-                return {"is_smb": False}
-            # In SMB2 Negotiate Response: SecurityMode is at offset 4 + 64 + 2 = 70
-            sec_mode = resp[70] if len(resp) > 70 else 0
-            signing_enabled = bool(sec_mode & 0x01)
-            signing_required = bool(sec_mode & 0x02)
-            dialect = struct.unpack("<H", resp[72:74])[0] if len(resp) >= 74 else 0
-            return {
-                "is_smb": True,
-                "dialect_hex": f"0x{dialect:04x}",
-                "signing_enabled": signing_enabled,
-                "signing_required": signing_required,
-            }
-    except Exception as exc:
-        return {"is_smb": False, "error": str(exc)}
-
-
-def probe_snmp_explicit(host: str, port: int = 161, community: str = "", timeout_sec: float = 3.0) -> Dict[str, Any]:
-    """
-    Send a single read-only SNMPv2c GetRequest for sysDescr.0 ONLY for an explicitly
-    supplied community string (never performs community-string guessing).
-    """
-    if not community:
-        return {"checked": False, "reason": "No explicit community string provided; guessing disabled."}
-    comm_b = community.encode("ascii", errors="ignore")
-    # Minimal SNMPv2c GetRequest for OID 1.3.6.1.2.1.1.1.0 (06 08 2b 06 01 02 01 01 01 00)
-    varbind = bytes.fromhex("300c06082b060102010101000500")
-    varbind_list = bytes([0x30, len(varbind)]) + varbind
-    pdu_body = bytes.fromhex("020101020100020100") + varbind_list
-    get_req = bytes([0xA0, len(pdu_body)]) + pdu_body
-    msg_body = bytes.fromhex("020101") + bytes([0x04, len(comm_b)]) + comm_b + get_req
-    packet = bytes([0x30, len(msg_body)]) + msg_body
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-            udp.settimeout(timeout_sec)
-            udp.sendto(packet, (host, port))
-            data, _ = udp.recvfrom(4096)
-            return {"checked": True, "responded": len(data) > 0, "response_bytes": len(data)}
-    except Exception as exc:
-        return {"checked": True, "responded": False, "error": str(exc)}
+from app.services.network_probes import (
+    probe_amqp_banner,
+    probe_ftp_posture,
+    probe_http_infra_api,
+    probe_ldap_anonymous_bind,
+    probe_memcached_posture,
+    probe_mongodb_posture,
+    probe_mqtt_anonymous,
+    probe_mssql_prelogin,
+    probe_mysql_greeting,
+    probe_pop3_imap_posture,
+    probe_postgresql_posture,
+    probe_rdp_posture,
+    probe_redis_posture,
+    probe_sip_options,
+    probe_smb_posture,
+    probe_smtp_posture,
+    probe_snmp_explicit,
+    probe_ssh_algorithms,
+    probe_telnet_banner,
+    probe_vnc_rfb,
+)
 
 
 def check_dns_zone_transfer(domain: str, timeout_sec: float = 4.0) -> Dict[str, Any]:
-    """Test whether authoritative nameservers permit unauthenticated AXFR zone transfers."""
     findings: List[Dict[str, Any]] = []
     ns_hosts: List[str] = []
     try:
@@ -238,11 +89,14 @@ def check_dns_zone_transfer(domain: str, timeout_sec: float = 4.0) -> Dict[str, 
 
 
 class NetworkAssessor:
-    """Orchestrates safe, service-aware network misconfiguration checks."""
+    """Orchestrates protocol-aware, non-destructive service auditing across arbitrary ports."""
 
     def __init__(self, scope_engine: ScopeEngine, rate_governor: HostRateGovernor) -> None:
         self.scope_engine = scope_engine
         self.rate_governor = rate_governor
+
+    def _service_matches(self, port: int, svc: str, default_ports: tuple[int, ...], keywords: tuple[str, ...]) -> bool:
+        return (port in default_ports) or any(k in svc for k in keywords)
 
     async def audit_targets(
         self,
@@ -256,9 +110,24 @@ class NetworkAssessor:
         checks: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         results: List[Dict[str, Any]] = []
-        active_checks = set(checks or ["ssh", "smb", "ldap", "snmp", "ftp", "nfs", "http_methods", "tls", "dns"])
-        port_list = ports or [21, 22, 80, 111, 139, 161, 389, 443, 445, 2049, 8080, 8443]
-        svc_hints = service_map or {}
+        active_checks = set(
+            checks
+            or [
+                "ssh", "smb", "ldap", "snmp", "ftp", "nfs", "rpc", "rdp", "winrm",
+                "telnet", "vnc", "databases", "messaging", "infra_apis", "tls", "dns",
+            ]
+        )
+        port_list = ports or [21, 22, 23, 25, 80, 110, 111, 139, 143, 161, 389, 443, 445, 636, 1433, 1883, 2049, 2375, 3306, 3389, 5432, 5672, 5900, 5985, 6379, 8080, 8443, 9200, 11211, 27017]
+        svc_hints = {k: (v or "").lower() for k, v in (service_map or {}).items()}
+
+        ssh_audit_bin = _find(["ssh-audit"])
+        sslscan_bin = _find(["sslscan"])
+        testssl_bin = _find(["testssl.sh", "testssl"])
+        smbclient_bin = _find(["smbclient"])
+        ldapsearch_bin = _find(["ldapsearch"])
+        showmount_bin = _find(["showmount"])
+        rpcinfo_bin = _find(["rpcinfo"])
+        snmpwalk_bin = _find(["snmpwalk"])
 
         for target in targets:
             if ctx:
@@ -273,9 +142,12 @@ class NetworkAssessor:
             checks_run: List[str] = []
 
             for p in port_list:
-                svc = (svc_hints.get(p) or "").lower()
-                # SSH posture (port 22 or any port identified as ssh)
-                if "ssh" in active_checks and (p == 22 or "ssh" in svc):
+                if ctx:
+                    await ctx.checkpoint()
+                svc = svc_hints.get(p, "")
+
+                # 1. SSH / SFTP
+                if "ssh" in active_checks and self._service_matches(p, svc, (22,), ("ssh", "sftp")):
                     async with self.rate_governor.throttle(target, per_host_rps=2.0):
                         ssh_res = await asyncio.to_thread(probe_ssh_algorithms, target, p)
                     if ssh_res.get("is_ssh"):
@@ -294,9 +166,15 @@ class NetworkAssessor:
                                 "recommended_fix": "Disable CBC ciphers, SHA-1/MD5 MACs, and weak Diffie-Hellman groups in sshd_config.",
                                 "method": "CyberReconix SSH_MSG_KEXINIT Handshake Audit",
                             })
+                        if ssh_audit_bin:
+                            try:
+                                _, sa_f = await run_ssh_audit(ctx, ssh_audit_bin, target, p)
+                                host_findings.extend(sa_f)
+                            except Exception:
+                                pass
 
-                # FTP posture
-                if "ftp" in active_checks and (p == 21 or "ftp" in svc):
+                # 2. FTP
+                if "ftp" in active_checks and self._service_matches(p, svc, (21,), ("ftp",)):
                     async with self.rate_governor.throttle(target, per_host_rps=2.0):
                         ftp_res = await asyncio.to_thread(probe_ftp_posture, target, p)
                     if ftp_res.get("is_ftp"):
@@ -328,10 +206,11 @@ class NetworkAssessor:
                                 "method": "CyberReconix FTP FEAT TLS Inspection",
                             })
 
-                # LDAP anonymous bind
-                if "ldap" in active_checks and (p == 389 or "ldap" in svc):
+                # 3. LDAP / LDAPS
+                if "ldap" in active_checks and self._service_matches(p, svc, (389, 636, 3268, 3269), ("ldap",)):
+                    use_tls = p in (636, 3269) or "ldaps" in svc or "ssl" in svc
                     async with self.rate_governor.throttle(target, per_host_rps=2.0):
-                        ldap_res = await asyncio.to_thread(probe_ldap_anonymous_bind, target, p)
+                        ldap_res = await asyncio.to_thread(probe_ldap_anonymous_bind, target, p, 4.0, use_tls)
                     if ldap_res.get("is_ldap"):
                         checks_run.append(f"ldap:{p}")
                         if ldap_res.get("anonymous_bind_accepted"):
@@ -341,15 +220,33 @@ class NetworkAssessor:
                                 "confidence": "high",
                                 "cwe": "CWE-287",
                                 "port": p,
-                                "service": "ldap",
-                                "evidence": f"LDAPv3 anonymous BindRequest returned resultCode=0 (hex={ldap_res.get('raw_hex')}).",
+                                "service": "ldaps" if use_tls else "ldap",
+                                "evidence": f"LDAPv3 anonymous BindRequest returned resultCode=0 (tls={use_tls}, hex={ldap_res.get('raw_hex')}).",
                                 "description": "Directory server accepted an unauthenticated LDAP anonymous bind.",
                                 "recommended_fix": "Disable anonymous LDAP binds and enforce authenticated LDAPS/StartTLS access.",
                                 "method": "CyberReconix LDAPv3 Anonymous Bind Check",
                             })
+                        if ldapsearch_bin:
+                            try:
+                                ls_res = await run_ldapsearch_rootdse(ctx, ldapsearch_bin, target, p, use_tls=use_tls)
+                                if ls_res.get("anonymous_rootdse") and ls_res.get("naming_contexts"):
+                                    host_findings.append({
+                                        "title": f"LDAP RootDSE NamingContexts Exposed (Port {p})",
+                                        "severity": "low",
+                                        "confidence": "high",
+                                        "cwe": "CWE-200",
+                                        "port": p,
+                                        "service": "ldaps" if use_tls else "ldap",
+                                        "evidence": f"ldapsearch exposed contexts: {', '.join(ls_res['naming_contexts'][:5])}",
+                                        "description": "Unauthenticated ldapsearch enumerated directory namingContexts.",
+                                        "recommended_fix": "Restrict unauthenticated LDAP directory queries.",
+                                        "method": "ldapsearch -x -s base",
+                                    })
+                            except Exception:
+                                pass
 
-                # SMB dialect & signing posture
-                if "smb" in active_checks and (p == 445 or "smb" in svc or "microsoft-ds" in svc):
+                # 4. SMB & smbclient anonymous shares
+                if "smb" in active_checks and self._service_matches(p, svc, (445, 139), ("smb", "microsoft-ds", "netbios")):
                     async with self.rate_governor.throttle(target, per_host_rps=2.0):
                         smb_res = await asyncio.to_thread(probe_smb_posture, target, p)
                     if smb_res.get("is_smb"):
@@ -367,8 +264,361 @@ class NetworkAssessor:
                                 "recommended_fix": "Enforce SMB signing ('RequireSecuritySignature = 1' / 'server signing = mandatory').",
                                 "method": "CyberReconix SMB Negotiate SecurityMode Check",
                             })
+                        if smbclient_bin:
+                            try:
+                                smbc = await run_smbclient_anon_shares(ctx, smbclient_bin, target, p)
+                                if smbc.get("anonymous_listed"):
+                                    host_findings.append({
+                                        "title": f"SMB Anonymous Share Enumeration Permitted (Port {p})",
+                                        "severity": "medium",
+                                        "confidence": "high",
+                                        "cwe": "CWE-284",
+                                        "port": p,
+                                        "service": "smb",
+                                        "evidence": f"smbclient -N -L shares: {', '.join(smbc['shares'][:10])}",
+                                        "description": "SMB service permitted unauthenticated null-session share listing.",
+                                        "recommended_fix": "Disable anonymous SMB/IPC share enumeration and RestrictAnonymous.",
+                                        "method": "smbclient -N -L",
+                                    })
+                            except Exception:
+                                pass
 
-            # Explicit SNMP check (no community guessing)
+                # 5. RDP (NLA check)
+                if "rdp" in active_checks and self._service_matches(p, svc, (3389,), ("ms-wbt-server", "rdp")):
+                    rdp_res = await asyncio.to_thread(probe_rdp_posture, target, p)
+                    if rdp_res.get("is_rdp"):
+                        checks_run.append(f"rdp:{p}")
+                        if not rdp_res.get("nla_enforced"):
+                            host_findings.append({
+                                "title": f"RDP Network Level Authentication (NLA) Not Enforced (Port {p})",
+                                "severity": "medium",
+                                "confidence": "high",
+                                "cwe": "CWE-287",
+                                "port": p,
+                                "service": "rdp",
+                                "evidence": f"X.224 RDP handshake accepted connection without Hybrid NLA (raw={rdp_res.get('raw_hex')}).",
+                                "description": "RDP listener allows pre-authentication sessions without NLA/CredSSP.",
+                                "recommended_fix": "Enable 'Require user authentication for remote connections by using Network Level Authentication'.",
+                                "method": "CyberReconix X.224 RDP NLA Check",
+                            })
+
+                # 6. Telnet / VNC
+                if "telnet" in active_checks and self._service_matches(p, svc, (23,), ("telnet",)):
+                    t_res = await asyncio.to_thread(probe_telnet_banner, target, p)
+                    if t_res.get("is_telnet"):
+                        checks_run.append(f"telnet:{p}")
+                        host_findings.append({
+                            "title": f"Cleartext Telnet Service Exposed (Port {p})",
+                            "severity": "high",
+                            "confidence": "high",
+                            "cwe": "CWE-319",
+                            "port": p,
+                            "service": "telnet",
+                            "evidence": t_res.get("banner") or f"Telnet IAC response on {target}:{p}",
+                            "description": "Telnet transmits credentials and management commands without encryption.",
+                            "recommended_fix": "Disable Telnet and migrate administrative access to SSHv2.",
+                            "method": "CyberReconix Telnet Banner Check",
+                        })
+
+                if "vnc" in active_checks and self._service_matches(p, svc, (5900, 5901, 5902), ("vnc", "rfb")):
+                    v_res = await asyncio.to_thread(probe_vnc_rfb, target, p)
+                    if v_res.get("is_vnc"):
+                        checks_run.append(f"vnc:{p}")
+                        if v_res.get("none_auth_allowed"):
+                            host_findings.append({
+                                "title": f"Unauthenticated VNC Service Exposed (Port {p})",
+                                "severity": "critical",
+                                "confidence": "high",
+                                "cwe": "CWE-306",
+                                "port": p,
+                                "service": "vnc",
+                                "evidence": f"RFB {v_res.get('rfb_version')} advertised security type 1 (None): {v_res.get('security_types')}",
+                                "description": "VNC server allows unauthenticated remote framebuffer sessions.",
+                                "recommended_fix": "Disable SecurityType=None, require strong VNC/VeNCrypt authentication, and restrict network ACLs.",
+                                "method": "CyberReconix RFB Security-Type Handshake",
+                            })
+
+                # 7. Databases (Redis / Memcached / MongoDB / MySQL / PostgreSQL / MSSQL / Elasticsearch)
+                if "databases" in active_checks:
+                    if self._service_matches(p, svc, (6379,), ("redis",)):
+                        r_res = await asyncio.to_thread(probe_redis_posture, target, p)
+                        if r_res.get("is_redis"):
+                            checks_run.append(f"redis:{p}")
+                            if r_res.get("unauthenticated"):
+                                host_findings.append({
+                                    "title": f"Unauthenticated Redis Instance Exposed (Port {p})",
+                                    "severity": "critical",
+                                    "confidence": "high",
+                                    "cwe": "CWE-306",
+                                    "port": p,
+                                    "service": "redis",
+                                    "evidence": r_res.get("evidence", "+PONG"),
+                                    "description": "Redis answered PING without authentication (`requirepass` / ACL).",
+                                    "recommended_fix": "Bind Redis to localhost/private VLAN, enable ACLs/requirepass, and protect port 6379.",
+                                    "method": "CyberReconix Redis PING Authentication Check",
+                                })
+                    if self._service_matches(p, svc, (11211,), ("memcache",)):
+                        m_res = await asyncio.to_thread(probe_memcached_posture, target, p)
+                        if m_res.get("is_memcached"):
+                            checks_run.append(f"memcached:{p}")
+                            host_findings.append({
+                                "title": f"Unauthenticated Memcached Instance Exposed (Port {p})",
+                                "severity": "high",
+                                "confidence": "high",
+                                "cwe": "CWE-306",
+                                "port": p,
+                                "service": "memcached",
+                                "evidence": m_res.get("version", "VERSION"),
+                                "description": "Memcached exposed version/cache metadata over unauthenticated TCP.",
+                                "recommended_fix": "Bind Memcached to 127.0.0.1 and enforce SASL/firewall isolation.",
+                                "method": "CyberReconix Memcached Version Check",
+                            })
+                    if self._service_matches(p, svc, (27017,), ("mongod", "mongodb")):
+                        mg_res = await asyncio.to_thread(probe_mongodb_posture, target, p)
+                        if mg_res.get("is_mongodb"):
+                            checks_run.append(f"mongodb:{p}")
+                            if mg_res.get("unauthenticated"):
+                                host_findings.append({
+                                    "title": f"Unauthenticated MongoDB Service Exposed (Port {p})",
+                                    "severity": "critical",
+                                    "confidence": "high",
+                                    "cwe": "CWE-306",
+                                    "port": p,
+                                    "service": "mongodb",
+                                    "evidence": mg_res.get("evidence", "listDatabases succeeded"),
+                                    "description": "MongoDB permitted unauthenticated database metadata enumeration.",
+                                    "recommended_fix": "Enable MongoDB authorization (`security.authorization: enabled`) and bind to internal networks.",
+                                    "method": "CyberReconix MongoDB Wire Protocol Check",
+                                })
+                    if self._service_matches(p, svc, (3306,), ("mysql", "mariadb")):
+                        my_res = await asyncio.to_thread(probe_mysql_greeting, target, p)
+                        if my_res.get("is_mysql"):
+                            checks_run.append(f"mysql:{p}")
+                            if not my_res.get("ssl_supported"):
+                                host_findings.append({
+                                    "title": f"MySQL/MariaDB TLS Capability Not Advertised (Port {p})",
+                                    "severity": "medium",
+                                    "confidence": "medium",
+                                    "cwe": "CWE-319",
+                                    "port": p,
+                                    "service": "mysql",
+                                    "evidence": f"MySQL greeting version={my_res.get('version')}, CLIENT_SSL flag absent.",
+                                    "description": "MySQL/MariaDB server greeting does not advertise SSL/TLS encryption support.",
+                                    "recommended_fix": "Configure require_secure_transport=ON with valid TLS certificates.",
+                                    "method": "CyberReconix MySQL Greeting Handshake",
+                                })
+                    if self._service_matches(p, svc, (5432,), ("postgres",)):
+                        pg_res = await asyncio.to_thread(probe_postgresql_posture, target, p)
+                        if pg_res.get("is_postgres"):
+                            checks_run.append(f"postgres:{p}")
+                            if not pg_res.get("ssl_accepted"):
+                                host_findings.append({
+                                    "title": f"PostgreSQL TLS / SSL Not Enabled (Port {p})",
+                                    "severity": "medium",
+                                    "confidence": "high",
+                                    "cwe": "CWE-319",
+                                    "port": p,
+                                    "service": "postgresql",
+                                    "evidence": "PostgreSQL SSLRequest rejected ('N').",
+                                    "description": "PostgreSQL server does not accept encrypted TLS connections.",
+                                    "recommended_fix": "Enable ssl = on in postgresql.conf and enforce hostssl rules in pg_hba.conf.",
+                                    "method": "CyberReconix PostgreSQL SSLRequest Probe",
+                                })
+                    if self._service_matches(p, svc, (1433,), ("ms-sql", "mssql")):
+                        ms_res = await asyncio.to_thread(probe_mssql_prelogin, target, p)
+                        if ms_res.get("is_mssql"):
+                            checks_run.append(f"mssql:{p}")
+                    if self._service_matches(p, svc, (9200,), ("elasticsearch",)):
+                        es = await asyncio.to_thread(probe_http_infra_api, target, p, "elasticsearch")
+                        if es.get("responded") and es.get("status_code") == 200 and "cluster_name" in es.get("body", ""):
+                            checks_run.append(f"elasticsearch:{p}")
+                            host_findings.append({
+                                "title": f"Unauthenticated Elasticsearch Cluster API Exposed (Port {p})",
+                                "severity": "high",
+                                "confidence": "high",
+                                "cwe": "CWE-306",
+                                "port": p,
+                                "service": "elasticsearch",
+                                "evidence": es.get("body", ""),
+                                "description": "Elasticsearch /_cluster/health returned live cluster state without authentication.",
+                                "recommended_fix": "Enable X-Pack / OpenSearch TLS and role-based authentication.",
+                                "method": "CyberReconix Elasticsearch API Check",
+                            })
+
+                # 8. Messaging (SMTP / POP3 / IMAP / MQTT / AMQP / SIP)
+                if "messaging" in active_checks:
+                    if self._service_matches(p, svc, (25, 587), ("smtp", "submission")):
+                        sm = await asyncio.to_thread(probe_smtp_posture, target, p)
+                        if sm.get("is_smtp"):
+                            checks_run.append(f"smtp:{p}")
+                            if not sm.get("has_starttls"):
+                                host_findings.append({
+                                    "title": f"SMTP Service Missing STARTTLS Extension (Port {p})",
+                                    "severity": "medium",
+                                    "confidence": "high",
+                                    "cwe": "CWE-319",
+                                    "port": p,
+                                    "service": "smtp",
+                                    "evidence": sm.get("raw", ""),
+                                    "description": "SMTP listener did not advertise STARTTLS after EHLO.",
+                                    "recommended_fix": "Configure STARTTLS certificates in MTA settings.",
+                                    "method": "CyberReconix SMTP EHLO Audit",
+                                })
+                            if sm.get("vrfy_enabled"):
+                                host_findings.append({
+                                    "title": f"SMTP VRFY Command Enabled (Port {p})",
+                                    "severity": "low",
+                                    "confidence": "high",
+                                    "cwe": "CWE-200",
+                                    "port": p,
+                                    "service": "smtp",
+                                    "evidence": sm.get("raw", ""),
+                                    "description": "SMTP VRFY can disclose valid local mailbox accounts.",
+                                    "recommended_fix": "Set disable_vrfy_command = yes in MTA configuration.",
+                                    "method": "CyberReconix SMTP VRFY Check",
+                                })
+                    if self._service_matches(p, svc, (110, 143), ("pop3", "imap")):
+                        kind = "pop3" if (p == 110 or "pop3" in svc) else "imap"
+                        pm = await asyncio.to_thread(probe_pop3_imap_posture, target, p, kind)
+                        if pm.get("matched"):
+                            checks_run.append(f"{kind}:{p}")
+                            if not pm.get("has_starttls"):
+                                host_findings.append({
+                                    "title": f"{kind.upper()} Service Missing STARTTLS/STLS Encryption (Port {p})",
+                                    "severity": "medium",
+                                    "confidence": "high",
+                                    "cwe": "CWE-319",
+                                    "port": p,
+                                    "service": kind,
+                                    "evidence": pm.get("raw", ""),
+                                    "description": f"{kind.upper()} service allows unencrypted capability advertisement without STARTTLS/STLS.",
+                                    "recommended_fix": "Require TLS (IMAPS/POP3S or mandatory STARTTLS).",
+                                    "method": f"CyberReconix {kind.upper()} CAPA/CAPABILITY Check",
+                                })
+                    if self._service_matches(p, svc, (1883,), ("mqtt",)):
+                        mq = await asyncio.to_thread(probe_mqtt_anonymous, target, p)
+                        if mq.get("is_mqtt"):
+                            checks_run.append(f"mqtt:{p}")
+                            if mq.get("anonymous_allowed"):
+                                host_findings.append({
+                                    "title": f"MQTT Broker Allows Anonymous Connections (Port {p})",
+                                    "severity": "high",
+                                    "confidence": "high",
+                                    "cwe": "CWE-306",
+                                    "port": p,
+                                    "service": "mqtt",
+                                    "evidence": f"MQTT 3.1.1 CONNECT without credentials received CONNACK returnCode={mq.get('connack_rc')}",
+                                    "description": "MQTT IoT message broker accepts unauthenticated anonymous client connections.",
+                                    "recommended_fix": "Set allow_anonymous false, enforce TLS 8883, and configure client ACLs.",
+                                    "method": "CyberReconix MQTT CONNECT Auth Check",
+                                })
+                    if self._service_matches(p, svc, (5672,), ("amqp",)):
+                        am = await asyncio.to_thread(probe_amqp_banner, target, p)
+                        if am.get("is_amqp"):
+                            checks_run.append(f"amqp:{p}")
+                    if self._service_matches(p, svc, (5060,), ("sip",)):
+                        sp = await asyncio.to_thread(probe_sip_options, target, p)
+                        if sp.get("is_sip"):
+                            checks_run.append(f"sip:{p}")
+
+                # 9. Infrastructure APIs (Docker API / Kubernetes API / WinRM)
+                if "infra_apis" in active_checks:
+                    if self._service_matches(p, svc, (2375, 2376), ("docker",)):
+                        dk = await asyncio.to_thread(probe_http_infra_api, target, p, "docker")
+                        if dk.get("responded") and dk.get("status_code") == 200 and "ApiVersion" in dk.get("body", ""):
+                            checks_run.append(f"docker_api:{p}")
+                            host_findings.append({
+                                "title": f"Unauthenticated Docker Engine API Exposed (Port {p})",
+                                "severity": "critical",
+                                "confidence": "high",
+                                "cwe": "CWE-306",
+                                "port": p,
+                                "service": "docker",
+                                "evidence": dk.get("body", ""),
+                                "description": "Docker daemon REST API is reachable without mutual TLS authentication.",
+                                "recommended_fix": "Disable plaintext TCP socket 2375 and require mTLS (--tlsverify).",
+                                "method": "CyberReconix Docker API /version Probe",
+                            })
+                    if self._service_matches(p, svc, (6443, 10250), ("kubernetes", "kubelet")):
+                        kb = await asyncio.to_thread(probe_http_infra_api, target, p, "kubernetes")
+                        if kb.get("responded") and kb.get("status_code") == 200 and "gitVersion" in kb.get("body", ""):
+                            checks_run.append(f"k8s_api:{p}")
+                            host_findings.append({
+                                "title": f"Kubernetes API Version Metadata Unauthenticated (Port {p})",
+                                "severity": "low",
+                                "confidence": "high",
+                                "cwe": "CWE-200",
+                                "port": p,
+                                "service": "kubernetes",
+                                "evidence": kb.get("body", ""),
+                                "description": "Kubernetes control-plane endpoint discloses version JSON unauthenticated.",
+                                "recommended_fix": "Disable anonymous-auth on API server and restrict kube-apiserver firewall ACLs.",
+                                "method": "CyberReconix Kubernetes /version Probe",
+                            })
+                    if self._service_matches(p, svc, (5985,), ("wsman", "winrm")):
+                        wr = await asyncio.to_thread(probe_http_infra_api, target, p, "winrm")
+                        if wr.get("responded"):
+                            checks_run.append(f"winrm:{p}")
+                            host_findings.append({
+                                "title": f"Plaintext HTTP WinRM Endpoint Listening (Port {p})",
+                                "severity": "medium",
+                                "confidence": "high",
+                                "cwe": "CWE-319",
+                                "port": p,
+                                "service": "winrm",
+                                "evidence": f"WinRM HTTP listener on port {p} responded HTTP {wr.get('status_code')}.",
+                                "description": "WinRM HTTP listener (5985) exposed; HTTPS WinRM (5986) is strongly preferred.",
+                                "recommended_fix": "Disable WinRM HTTP listener 5985 and enforce HTTPS WinRM 5986 with Kerberos.",
+                                "method": "CyberReconix WinRM HTTP Check",
+                            })
+
+                # 10. TLS External Scanner Checks (sslscan / testssl.sh)
+                if "tls" in active_checks and (p in (443, 636, 993, 995, 4443, 8443, 9443) or "https" in svc or "ssl" in svc):
+                    if sslscan_bin:
+                        try:
+                            _, ss_f = await run_sslscan_audit(ctx, sslscan_bin, target, p)
+                            host_findings.extend(ss_f)
+                            checks_run.append(f"sslscan:{p}")
+                        except Exception:
+                            pass
+                    elif testssl_bin:
+                        try:
+                            _, ts_f = await run_testssl_audit(ctx, testssl_bin, target, p)
+                            host_findings.extend(ts_f)
+                            checks_run.append(f"testssl:{p}")
+                        except Exception:
+                            pass
+
+            # 11. NFS / RPC enumeration (showmount / rpcinfo / Nmap NSE)
+            if "rpc" in active_checks and rpcinfo_bin and any(p in port_list for p in (111, 135, 2049)):
+                try:
+                    ri = await run_rpcinfo_probe(ctx, rpcinfo_bin, target)
+                    if ri.get("services"):
+                        checks_run.append("rpcinfo:111")
+                except Exception:
+                    pass
+
+            if "nfs" in active_checks and showmount_bin and any(p in port_list for p in (111, 2049)):
+                try:
+                    sm_ex = await run_showmount_exports(ctx, showmount_bin, target)
+                    if sm_ex.get("exports"):
+                        checks_run.append("showmount:2049")
+                        host_findings.append({
+                            "title": "NFS Exports Exposed (showmount -e)",
+                            "severity": "medium",
+                            "confidence": "high",
+                            "cwe": "CWE-284",
+                            "port": 2049,
+                            "service": "nfs",
+                            "evidence": "\n".join(sm_ex["exports"][:10]),
+                            "description": "NFS mountd advertised exported filesystem shares.",
+                            "recommended_fix": "Restrict /etc/exports to trusted IP ranges with root_squash.",
+                            "method": "showmount -e",
+                        })
+                except Exception:
+                    pass
+
+            # 12. Explicit SNMP (user-supplied community string ONLY)
             if "snmp" in active_checks and explicit_snmp_communities:
                 for comm in explicit_snmp_communities[:5]:
                     sres = await asyncio.to_thread(probe_snmp_explicit, target, 161, comm)
@@ -380,13 +630,31 @@ class NetworkAssessor:
                             "cwe": "CWE-287",
                             "port": 161,
                             "service": "snmp",
-                            "evidence": f"SNMPv2c sysDescr.0 GetRequest with supplied string returned {sres.get('response_bytes')} bytes.",
-                            "description": "SNMPv2c unencrypted community authentication responded to supplied read-only string.",
+                            "evidence": f"SNMPv2c sysDescr.0 GetRequest returned {sres.get('response_bytes')} bytes.",
+                            "description": "SNMPv2c unencrypted community authentication responded to supplied string.",
                             "recommended_fix": "Upgrade to SNMPv3 with authPriv and restrict management ACLs.",
                             "method": "CyberReconix Explicit SNMPv2c Configuration Check",
                         })
+                    elif snmpwalk_bin:
+                        try:
+                            sw = await run_snmpwalk_explicit(ctx, snmpwalk_bin, target, 161, comm)
+                            if sw.get("responded"):
+                                host_findings.append({
+                                    "title": "SNMP MIB Responded via snmpwalk (Port 161)",
+                                    "severity": "medium",
+                                    "confidence": "high",
+                                    "cwe": "CWE-287",
+                                    "port": 161,
+                                    "service": "snmp",
+                                    "evidence": sw["execution"].stdout[:400],
+                                    "description": "SNMP MIB information was readable using supplied community string.",
+                                    "recommended_fix": "Upgrade to SNMPv3 with authPriv and restrict ACLs.",
+                                    "method": sw["execution"].command_str,
+                                })
+                        except Exception:
+                            pass
 
-            # Optional Nmap non-destructive NSE checks (NFS exports / SSL ciphers / SMB protocols) if Nmap installed
+            # 13. Reviewed non-destructive Nmap NSE follow-up
             nmap = NmapAdapter()
             if nmap.is_available() and ("nfs" in active_checks or "tls" in active_checks):
                 nse_ports = [p for p in port_list if p in (443, 445, 2049, 8443)]
@@ -419,5 +687,5 @@ class NetworkAssessor:
                     except Exception:
                         pass
 
-            results.append({"target": target, "checks_run": checks_run, "findings": host_findings})
+            results.append({"target": target, "checks_run": sorted(set(checks_run)), "findings": host_findings})
         return results

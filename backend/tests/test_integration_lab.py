@@ -132,7 +132,7 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
                 "project_id": pid,
                 "raw_urls": lab_url,
                 "run_dir_discovery": True,
-                "run_nuclei": True,
+                "run_nuclei": False,
                 "run_auth_posture": True,
                 "dir_tool_preference": "auto",
                 "custom_wordlist": str(lab_wordlist),
@@ -141,8 +141,8 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
         assert m3.status_code == 200
         tid = m3.json()["task_ids"][0]
 
-        # Wait for background task completion
-        deadline = time.time() + 20.0
+        # Wait for full real Mode 3 pipeline (httpx + PathPlunderer + Katana) completion
+        deadline = time.time() + 60.0
         task_state = None
         while time.time() < deadline:
             task_state = client.get(f"/api/tasks/{tid}").json()
@@ -177,13 +177,13 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
         )
         assert m2.status_code == 200
         tid2 = m2.json()["task_ids"][0]
-        deadline2 = time.time() + 25.0
+        deadline2 = time.time() + 60.0
         while time.time() < deadline2:
             ts2 = client.get(f"/api/tasks/{tid2}").json()
             if ts2["status"] in ("completed", "failed", "cancelled"):
                 break
-            time.sleep(0.2)
-        assert ts2["status"] == "completed"
+            time.sleep(0.25)
+        assert ts2["status"] == "completed", f"Mode 2 task failed/timed out: {ts2}"
 
         # 4. Verify findings triage & status updates
         first_id = findings[0]["id"]

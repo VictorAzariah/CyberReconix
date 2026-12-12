@@ -112,41 +112,95 @@ class WebAssessor:
         *,
         known_service: str = "",
         timeout_sec: float = 6.0,
-    ) -> Optional[Dict[str, Any]]:
+        proxy_url: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Inspect an open TCP port for HTTP/HTTPS web service presence on any standard or non-standard port.
+        Returns a structured classification (`web_status`: 'yes' | 'no' | 'pending' | 'error') rather
+        than immediately dropping inconclusive banners.
+        """
         svc_l = (known_service or "").lower().strip()
-        if svc_l and svc_l in NON_WEB_SERVICE_HINTS and "http" not in svc_l:
-            return None
+        # Only skip probing when Nmap positively confirms a strictly binary non-HTTP service
+        strictly_non_web = {
+            "ssh", "ftp", "smtp", "smtps", "mysql", "postgresql", "mssql", "ms-sql-s",
+            "rdp", "ms-wbt-server", "smb", "microsoft-ds", "netbios-ssn", "ldap",
+            "vnc", "redis", "mongodb", "dns", "domain", "ntp", "snmp", "nfs",
+        }
+        if svc_l and svc_l in strictly_non_web and not any(tok in svc_l for tok in ("http", "web", "ssl", "tls", "proxy")):
+            return {
+                "is_web": False,
+                "web_status": "no",
+                "url": "",
+                "scheme": "",
+                "host": host,
+                "port": port,
+                "server": "",
+                "title": "",
+                "confidence": "high",
+                "error": "",
+            }
 
-        tls_first = port in (443, 8443, 9443, 4443) or "https" in svc_l or "ssl" in svc_l
+        tls_first = port in (443, 8443, 9443, 4443, 10443) or "https" in svc_l or "ssl" in svc_l or "tls" in svc_l
         schemes = ["https", "http"] if tls_first else ["http", "https"]
+        last_err = ""
+        title_rx = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 
         for scheme in schemes:
             if scheme == "https":
                 tls_info = await asyncio.to_thread(inspect_tls_certificate, host, port, timeout_sec)
                 if not tls_info.get("tls_supported"):
+                    last_err = str(tls_info.get("error") or last_err)
                     continue
             url_host = f"[{host}]" if ":" in host else host
             default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
             url = f"{scheme}://{url_host}" if default_port else f"{scheme}://{url_host}:{port}"
 
+            client_kw: Dict[str, Any] = {"verify": False, "follow_redirects": False, "timeout": timeout_sec}
+            if proxy_url:
+                client_kw["proxy"] = proxy_url
+
             try:
                 async with self.rate_governor.throttle(host, per_host_rps=2.0):
-                    async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=timeout_sec) as client:
+                    async with httpx.AsyncClient(**client_kw) as client:
                         resp = await client.get(url)
                 if resp.status_code > 0:
+                    tm = title_rx.search(resp.text[:8192] if resp.text else "")
+                    page_title = re.sub(r"\s+", " ", tm.group(1)).strip()[:100] if tm else ""
+                    server_hdr = resp.headers.get("server", "") or resp.headers.get("x-powered-by", "")
+                    ctype = resp.headers.get("content-type", "").lower()
+                    conf = "high" if (server_hdr or "html" in ctype or "json" in ctype or resp.status_code < 500) else "medium"
                     return {
+                        "is_web": True,
+                        "web_status": "yes",
                         "url": url,
                         "scheme": scheme,
                         "host": host,
                         "port": port,
                         "status_code": resp.status_code,
-                        "server": resp.headers.get("server", ""),
+                        "server": server_hdr or ("HTTPS Service" if scheme == "https" else "HTTP Service"),
+                        "title": page_title,
                         "location": resp.headers.get("location", ""),
                         "alternative_port": port not in (80, 443),
+                        "confidence": conf,
+                        "error": "",
                     }
-            except httpx.HTTPError:
+            except httpx.HTTPError as exc:
+                last_err = str(exc)
                 continue
-        return None
+
+        inconclusive = svc_l in ("", "unknown", "tcpwrapped")
+        return {
+            "is_web": False,
+            "web_status": "pending" if inconclusive and not last_err else ("error" if last_err else "pending"),
+            "url": "",
+            "scheme": "",
+            "host": host,
+            "port": port,
+            "server": svc_l,
+            "title": "",
+            "confidence": "low",
+            "error": last_err[:240],
+        }
 
     async def assess_web_target(
         self,

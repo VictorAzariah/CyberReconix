@@ -1,7 +1,9 @@
 import type {
   AIConfigPublic,
   Asset,
+  BurpConfig,
   ChecklistItem,
+  DiscoveredPortRecord,
   DockerStatus,
   EvidenceData,
   Finding,
@@ -11,6 +13,7 @@ import type {
   ScanProfile,
   ScanTask,
   ScopePolicy,
+  ToolHelpResponse,
   ToolsSummary,
 } from '../types'
 
@@ -75,6 +78,20 @@ export const api = {
     request<{ run_id: string; task_ids: string[] }>('/api/scans/redteam', { method: 'POST', body: JSON.stringify(body) }),
   launchAuthPosture: (body: Record<string, unknown>) =>
     request<{ run_id: string; task_ids: string[] }>('/api/scans/auth-posture', { method: 'POST', body: JSON.stringify(body) }),
+  launchOffat: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/offat', { method: 'POST', body: JSON.stringify(body) }),
+  launchWapiti: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/wapiti', { method: 'POST', body: JSON.stringify(body) }),
+  launchKatana: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/katana', { method: 'POST', body: JSON.stringify(body) }),
+
+  listDiscoveredPorts: (projectId: string, filter = 'all') =>
+    request<DiscoveredPortRecord[]>(`/api/projects/${encodeURIComponent(projectId)}/ports?filter=${encodeURIComponent(filter)}`),
+  verifyPortAsWeb: (projectId: string, portId: string, body: { is_web: boolean; scheme: 'http' | 'https'; run_web_pipeline: boolean }) =>
+    request<{ port_id: string; web_url: string; manual_verified: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/ports/${encodeURIComponent(portId)}/verify-web`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   listTasks: (projectId?: string) =>
     request<ScanTask[]>(projectId ? `/api/tasks?project_id=${encodeURIComponent(projectId)}` : '/api/tasks'),
@@ -171,4 +188,40 @@ export const api = {
   listBackups: () => request<Array<{ filename: string; size_bytes: number }>>('/api/updater/backups'),
   restoreBackup: (filename: string) =>
     request<{ restored: string }>(`/api/updater/restore?filename=${encodeURIComponent(filename)}`, { method: 'POST' }),
+
+  listHelpCatalog: () =>
+    request<{ tools: Array<{ name: string; display_name: string; category: string; categories: string[]; description: string; subcommands: string[]; risk_classification: string; official_repo: string }> }>('/api/tools/help'),
+  getToolHelp: (toolName: string, subcommand = '', refresh = false) =>
+    request<ToolHelpResponse>(`/api/tools/${encodeURIComponent(toolName)}/help?subcommand=${encodeURIComponent(subcommand)}&refresh=${refresh ? 'true' : 'false'}`),
+  toggleTool: (toolName: string, enabled: boolean) =>
+    request<{ tool: string; enabled: boolean }>(`/api/tools/${encodeURIComponent(toolName)}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  getBurpConfig: () => request<BurpConfig>('/api/burp/config'),
+  updateBurpConfig: (body: Record<string, unknown>) =>
+    request<BurpConfig>('/api/burp/config', { method: 'PUT', body: JSON.stringify(body) }),
+  testBurpConnection: () =>
+    request<{
+      enabled: boolean
+      status: string
+      proxy_url: string
+      proxy_reachable: boolean
+      burp_ca_detectable: boolean
+      proxy_error: string | null
+      rest_api_url: string
+      rest_reachable: boolean
+      rest_mode: string
+      rest_error: string | null
+      detected_install?: { installed: boolean; install_path: string; version: string; edition: string }
+    }>('/api/burp/test', { method: 'POST' }),
+  forwardBurpRequest: (body: { project_id: string; url: string; method: string; headers?: Record<string, string>; body?: string }) =>
+    request<{ forwarded: boolean; proxy_url: string; status_code: number; response_preview: string }>('/api/burp/forward', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  syncBurpIssues: (body: { project_id: string; scan_task_id: string }) =>
+    request<{ synced: number; scan_status: string }>('/api/burp/sync-issues', { method: 'POST', body: JSON.stringify(body) }),
+  getBurpLogs: () => request<Array<{ id: number; detail: string; created_at: string }>>('/api/burp/logs'),
 }

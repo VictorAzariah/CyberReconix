@@ -7,8 +7,8 @@
 - `redis` (`redis:7-alpine`): Celery broker and state backend (`redis_data`).
 - `backend`: FastAPI API server + unified CLI inside container on `127.0.0.1:8742`.
 - `worker-orchestrator`: Celery worker handling orchestration, evidence, and HTML/DOCX/PDF reports.
-- `worker-network`: Celery worker with `nmap` (`7.95`), `dnsutils`, and least-privilege `cap_add: [NET_RAW, NET_ADMIN]` (never `privileged: true`).
-- `worker-web`: Celery worker bundling `PathPlunderer v4.3`, `EndpointGalaxy v4.2.0`, and **69** discovery wordlists.
+- `worker-network`: Celery worker with `nmap` (`7.95`), `dnsutils`, `sslscan`, `ssh-audit`, `smbclient`, `rpcclient`, `ldapsearch`, `snmpwalk`, `showmount`, `rpcinfo`, and least-privilege `cap_add: [NET_RAW, NET_ADMIN]` (never `privileged: true`).
+- `worker-web`: Celery worker bundling `PathPlunderer v4.3`, `EndpointGalaxy v4.2.0`, **69** discovery wordlists, `offat` (`0.19.4`), `wapiti3` (`3.3.6`), plus SHA-256 checksum-verified upstream binaries (`nuclei v3.11.1`, `katana v1.9.0`, `httpx v1.13.1`, `subfinder v2.17.0`, `dnsx v1.3.1`, `gobuster v3.8.2`).
 - `worker-cloud`: Celery worker bundling checksum-verified `Trivy v0.77.0` (`sha256sum -c` during image build).
 - `frontend`: Nginx (`1.27-alpine`) serving the pitch-black React dashboard on `127.0.0.1:3000` and dynamically proxying `/api/` to `backend`.
 - `ollama` (optional `--profile ai`): Local LLM runtime on `127.0.0.1:11434`.

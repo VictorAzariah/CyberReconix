@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Cloud, Play } from 'lucide-react'
+import { Cloud, HelpCircle, Play } from 'lucide-react'
 import { api } from '../api/client'
 import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
 
@@ -7,10 +7,12 @@ export function CloudAssessmentPage({
   selectedProjectId,
   onSelectProject,
   onLaunched,
+  onOpenHelp,
 }: {
   selectedProjectId: string
   onSelectProject: (id: string) => void
   onLaunched: () => void
+  onOpenHelp?: (tool: string) => void
 }) {
   const [showChecklist, setShowChecklist] = useState(true)
   const [cloudDomains, setCloudDomains] = useState('')
@@ -36,14 +38,35 @@ export function CloudAssessmentPage({
         />
       </div>
 
-      <PreScanChecklistPanel show={showChecklist} filterIds={['trivy_scan']} />
+      <PreScanChecklistPanel show={showChecklist} filterIds={['trivy_scan']} onOpenHelp={onOpenHelp} />
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
 
       <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
-        <div className="flex items-center gap-2">
-          <Cloud className="w-4 h-4 text-fuchsia-400" />
-          <h2 className="text-sm font-semibold text-zinc-100">Scoped Cloud Metadata &amp; Trivy Analysis</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud className="w-4 h-4 text-fuchsia-400" />
+            <h2 className="text-sm font-semibold text-zinc-100">Scoped Cloud Metadata &amp; Trivy Analysis</h2>
+          </div>
+          {onOpenHelp && (
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'trivy', label: 'Trivy' },
+                { id: 'cloud_enum', label: 'CloudEnum' },
+                { id: 'lazys3', label: 'LazyS3' },
+                { id: 'pathplunderer', label: 'PathPlunderer' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onOpenHelp(t.id)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#101010] border border-zinc-800 hover:border-cyan-600/60 text-zinc-300 hover:text-cyan-300"
+                >
+                  <HelpCircle className="w-3 h-3" /> {t.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <p className="text-zinc-400">
           Third-party bucket brute-forcing and object downloads are strictly disabled; metadata checks only execute on explicitly in-scope URLs.
@@ -94,7 +117,7 @@ export function CloudAssessmentPage({
         </button>
       </div>
 
-      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="trivy" defaultTarget="." />
+      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="trivy" defaultTarget="." onOpenHelp={onOpenHelp} />
     </div>
   )
 }

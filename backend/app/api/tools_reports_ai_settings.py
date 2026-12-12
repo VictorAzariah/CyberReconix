@@ -51,7 +51,7 @@ async def api_update_tools(
 async def api_preview_custom_command(payload: CustomCommandPreviewRequest, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
     if payload.project_id:
-        cat = "port_scan" if payload.tool == "nmap" else "web_assessment"
+        cat = "port_scan" if payload.tool in ("nmap", "ssh_audit", "sslscan") else "web_assessment"
         chk = c.scope_engine.check_target(payload.project_id, payload.target, cat)
         if not chk.allowed:
             raise HTTPException(status_code=400, detail=f"Scope violation: {chk.reason}")
@@ -59,6 +59,47 @@ async def api_preview_custom_command(payload: CustomCommandPreviewRequest, reque
         return build_validated_custom_command(payload.tool, payload.target, payload.options)
     except (UnsafeArgumentError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@tools_router.get("/help")
+async def api_list_help_catalog(request: Request) -> Dict[str, Any]:
+    return {"tools": request.app.state.container.tool_help.list_help_catalog()}
+
+
+@tools_router.get("/{tool_name}/help")
+async def api_get_tool_help(
+    tool_name: str,
+    request: Request,
+    subcommand: str = "",
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    c = request.app.state.container
+    settings = c.db.get_setting("global_settings", {}) or {}
+    custom_paths = dict(settings.get("tool_paths") or {})
+    try:
+        return await c.tool_help.get_tool_help(
+            tool_name,
+            subcommand=subcommand,
+            refresh=refresh,
+            custom_paths=custom_paths,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@tools_router.post("/{tool_name}/toggle")
+async def api_toggle_tool_enabled(
+    tool_name: str,
+    request: Request,
+    payload: Dict[str, Any] = Body(...),
+) -> Dict[str, Any]:
+    c = request.app.state.container
+    from app.adapters.tool_registry import TOOL_BY_NAME
+    if tool_name not in TOOL_BY_NAME:
+        raise HTTPException(status_code=404, detail=f"Unknown tool: {tool_name}")
+    enabled = bool(payload.get("enabled", True))
+    c.db.set_tool_enabled(tool_name, enabled)
+    return {"tool": tool_name, "enabled": enabled}
 
 
 @tools_router.get("/{tool_name}")

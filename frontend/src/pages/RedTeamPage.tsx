@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Building2, Check, Network, Play, XCircle } from 'lucide-react'
+import { Building2, Check, HelpCircle, Network, Play, XCircle } from 'lucide-react'
 import { api } from '../api/client'
 import { AssetGraph } from '../components/AssetGraph'
 import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
@@ -10,10 +10,12 @@ export function RedTeamPage({
   selectedProjectId,
   onSelectProject,
   onLaunched,
+  onOpenHelp,
 }: {
   selectedProjectId: string
   onSelectProject: (id: string) => void
   onLaunched: () => void
+  onOpenHelp?: (tool: string) => void
 }) {
   const [showChecklist, setShowChecklist] = useState(false)
   const [rtPrimary, setRtPrimary] = useState('')
@@ -69,15 +71,37 @@ export function RedTeamPage({
         />
       </div>
 
-      <PreScanChecklistPanel show={showChecklist} filterIds={['endpoint_galaxy_passive', 'subdomain_wordlist']} />
+      <PreScanChecklistPanel show={showChecklist} filterIds={['endpoint_galaxy_passive', 'subdomain_wordlist']} onOpenHelp={onOpenHelp} />
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-3 text-xs">
-          <div className="flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-violet-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">9-Stage Red Team Organizational Workflow</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-violet-400" />
+              <h2 className="text-sm font-semibold text-zinc-100">9-Stage Red Team Organizational Workflow</h2>
+            </div>
+            {onOpenHelp && (
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'endpoint_galaxy', label: 'EndpointGalaxy' },
+                  { id: 'subfinder', label: 'Subfinder' },
+                  { id: 'dnsx', label: 'dnsx' },
+                  { id: 'amass', label: 'Amass' },
+                  { id: 'pathplunderer', label: 'PathPlunderer' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onOpenHelp(t.id)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#101010] border border-zinc-800 hover:border-cyan-600/60 text-zinc-300 hover:text-cyan-300"
+                  >
+                    <HelpCircle className="w-3 h-3" /> {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <p className="text-zinc-400">
             Scope Confirmation → Passive Discovery &amp; EndpointGalaxy → Active Approval Gate → Asset Correlation → Service Discovery → Audits → Consolidated Findings.
@@ -202,7 +226,7 @@ export function RedTeamPage({
 
       {selectedProjectId && <AssetGraph nodes={graph.nodes} edges={graph.edges} />}
 
-      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="endpointgalaxy" defaultTarget="lab.local" />
+      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="endpointgalaxy" defaultTarget="lab.local" onOpenHelp={onOpenHelp} />
     </div>
   )
 }

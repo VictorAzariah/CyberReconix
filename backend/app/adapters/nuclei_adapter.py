@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import tempfile
 from dataclasses import dataclass, field
@@ -43,6 +44,24 @@ def find_nuclei(custom_path: Optional[str] = None) -> Optional[str]:
     return find_executable(["nuclei", "nuclei.exe"], extras)
 
 
+def find_nuclei_templates() -> Optional[Path]:
+    env_dir = os.environ.get("NUCLEI_TEMPLATES_DIR", "").strip()
+    candidates = ([Path(env_dir)] if env_dir else []) + [
+        Path.home() / "nuclei-templates",
+        Path.home() / ".local" / "share" / "nuclei-templates",
+        Path("/root/nuclei-templates"),
+        Path("/usr/share/nuclei-templates"),
+        Path("/opt/nuclei-templates"),
+    ]
+    for d in candidates:
+        try:
+            if d.is_dir() and any(d.iterdir()):
+                return d
+        except OSError:
+            continue
+    return None
+
+
 def build_safe_nuclei_command(
     nuclei_bin: str,
     target_url: str,
@@ -56,6 +75,7 @@ def build_safe_nuclei_command(
     - Only safe misconfig/exposure/ssl/tls/tech tags
     - Explicit exclusion of dos, fuzz, intrusive, exploit, bruteforce
     - Conservative rate limit (~1 req/s default) and low concurrency
+    - Disables automatic template/engine network update checks (-duc)
     """
     chosen_tags = [t.strip().lower() for t in (tags or SAFE_NUCLEI_TAGS) if t.strip()]
     for t in chosen_tags:
@@ -77,6 +97,11 @@ def build_safe_nuclei_command(
         str(safe_rps),
         "-c",
         str(safe_conc),
+        "-timeout",
+        "5",
+        "-retries",
+        "1",
+        "-duc",
         "-jsonl",
         "-silent",
         "-nc",
@@ -142,6 +167,23 @@ class NucleiAdapter:
         if not self.binary:
             raise FileNotFoundError("Nuclei binary is not installed on this host.")
         ver = await self.get_version()
+        if not find_nuclei_templates():
+            from app.core.database import utcnow_iso
+            now = utcnow_iso()
+            return (
+                ExecutionResult(
+                    command=[self.binary, "-u", target_url, "-duc"],
+                    cwd=".",
+                    tool_version=ver,
+                    exit_code=0,
+                    stdout="",
+                    stderr="Nuclei templates not installed locally (~/nuclei-templates); skipping template download during scan.",
+                    started_at=now,
+                    finished_at=now,
+                    duration_sec=0.0,
+                ),
+                [],
+            )
         args = build_safe_nuclei_command(self.binary, target_url, rate_limit_rps=rate_limit_rps)
         with tempfile.TemporaryDirectory(prefix="cyberreconix_nuclei_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)

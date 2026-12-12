@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from app.adapters.tool_help import ToolHelpService
 from app.adapters.tool_manager import ToolManager
 from app.core.database import Database
 from app.core.rate_limiter import HostRateGovernor
@@ -13,6 +14,7 @@ from app.core.security import SecretVault
 from app.core.task_engine import TaskEngine
 from app.reports.generator import ReportGenerator
 from app.services.ai_service import AIService
+from app.services.burp_service import BurpService
 from app.services.docker_service import DockerService
 from app.services.enterprise_intel import AssetRepository
 from app.services.findings_service import FindingsService
@@ -49,6 +51,7 @@ class AppContainer:
         )
         self.findings_service = FindingsService(self.db)
         self.asset_repo = AssetRepository(self.db, self.scope_engine)
+        self.burp = BurpService(self.db, self.vault, self.scope_engine, self.findings_service)
         self.orchestrator = ScanOrchestrator(
             self.db,
             self.scope_engine,
@@ -56,8 +59,10 @@ class AppContainer:
             self.task_engine,
             self.findings_service,
             self.asset_repo,
+            self.burp,
         )
-        self.tool_manager = ToolManager()
+        self.tool_manager = ToolManager(self.db)
+        self.tool_help = ToolHelpService(self.db, self.tool_manager)
         self.reports = ReportGenerator(self.db, self.scope_engine, self.vault)
         self.ai = AIService(self.db, self.vault)
         self.updater = UpdaterService(self.db)

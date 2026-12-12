@@ -100,6 +100,8 @@ class Mode1ScanRequest(BaseModel):
     run_web_discovery: bool = True
     run_dir_discovery: bool = True
     run_nuclei: bool = True
+    run_katana: bool = True
+    run_wapiti: bool = False
     custom_wordlist: Optional[str] = None
     custom_nmap_flags: List[str] = Field(default_factory=list)
 
@@ -113,6 +115,8 @@ class Mode2ScanRequest(BaseModel):
     run_web_discovery: bool = True
     run_dir_discovery: bool = True
     run_nuclei: bool = True
+    run_katana: bool = True
+    run_wapiti: bool = False
     repeat_full_port_scan: bool = False
     custom_wordlist: Optional[str] = None
 
@@ -123,12 +127,75 @@ class Mode3ScanRequest(BaseModel):
     confirm_ignore_invalid: bool = False
     run_dir_discovery: bool = True
     run_nuclei: bool = True
+    run_katana: bool = True
+    run_wapiti: bool = False
+    run_whatweb: bool = False
+    run_nikto: bool = False
+    run_offat_spec: bool = True
     run_auth_posture: bool = True
     run_dns_tls_audit: bool = True
     run_zap_baseline: bool = False
     burp_proxy_url: str = ""
     dir_tool_preference: Literal["auto", "builtin", "pathplunderer", "gobuster", "feroxbuster"] = "auto"
     custom_wordlist: Optional[str] = None
+
+
+class OffatScanRequest(BaseModel):
+    project_id: str
+    target_url: str
+    spec_url: str = ""
+    openapi_spec_json: str = ""
+    source_dir: str = ""
+    explicit_live_approval: bool = False
+    rate_limit_rps: float = Field(default=2.0, ge=0.5, le=10.0)
+
+
+class WapitiScanRequest(BaseModel):
+    project_id: str
+    target_url: str
+    modules: List[str] = Field(default_factory=lambda: ["http_headers", "cookieflags", "csp", "htaccess", "backup"])
+    approve_intrusive_modules: bool = False
+    scope: Literal["url", "page", "folder", "subdomain", "domain"] = "folder"
+
+
+class KatanaCrawlRequest(BaseModel):
+    project_id: str
+    target_url: str
+    depth: int = Field(default=2, ge=1, le=4)
+    rate_limit_rps: float = Field(default=2.0, ge=0.5, le=15.0)
+
+
+class PortWebVerifyRequest(BaseModel):
+    is_web: bool = True
+    scheme: Literal["http", "https"] = "http"
+    run_web_pipeline: bool = True
+
+
+class BurpConfigUpdate(BaseModel):
+    enabled: bool = False
+    proxy_host: str = "127.0.0.1"
+    proxy_port: int = Field(default=8080, ge=1, le=65535)
+    rest_api_url: str = "http://127.0.0.1:1337"
+    api_key: Optional[str] = None
+    clear_api_key: bool = False
+    install_path: str = ""
+    ca_cert_path: str = ""
+    route_web_scans: bool = True
+    route_crawlers: bool = True
+    verify_proxy_tls: bool = True
+
+
+class BurpForwardRequest(BaseModel):
+    project_id: str
+    url: str
+    method: str = "GET"
+    headers: Dict[str, str] = Field(default_factory=dict)
+    body: str = ""
+
+
+class BurpSyncRequest(BaseModel):
+    project_id: str
+    scan_task_id: str = "1"
 
 
 class NetworkAuditRequest(BaseModel):
@@ -213,7 +280,11 @@ class ScanProfileCreate(BaseModel):
 
 
 class CustomCommandPreviewRequest(BaseModel):
-    tool: Literal["nmap", "nuclei", "pathplunderer", "endpointgalaxy", "trivy", "gobuster", "feroxbuster", "httpx", "zap"]
+    tool: Literal[
+        "nmap", "nuclei", "pathplunderer", "endpointgalaxy", "trivy",
+        "gobuster", "feroxbuster", "httpx", "zap", "katana", "wapiti",
+        "offat", "ssh_audit", "sslscan", "subfinder", "dnsx", "whatweb",
+    ]
     project_id: Optional[str] = None
     target: str
     options: Dict[str, Any] = Field(default_factory=dict)

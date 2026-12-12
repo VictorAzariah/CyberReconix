@@ -1,0 +1,428 @@
+"""
+Structured External Tool Adapters for Section 2D Web, TLS, DNS, Recon, and Network Utilities:
+- httpx (ProjectDiscovery), WhatWeb, Nikto, testssl.sh, sslscan, ssh-audit
+- dnsx, Subfinder, Amass
+- smbclient, rpcclient, enum4linux-ng, ldapsearch, snmpwalk, showmount, rpcinfo
+Every command is array-built, scope-gated, rate/timeout-controlled, and non-destructive.
+"""
+
+from __future__ import annotations
+
+import json
+import platform
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from app.adapters.base import ExecutionResult, probe_version, run_managed_subprocess
+from app.config import find_executable
+from app.core.task_engine import TaskContext
+
+
+def _find(names: List[str], custom_path: Optional[str] = None) -> Optional[str]:
+    extras = [Path(custom_path)] if custom_path else []
+    for n in names:
+        extras.extend([
+            Path.home() / "go" / "bin" / (f"{n}.exe" if platform.system() == "Windows" else n),
+            Path(f"/usr/bin/{n}"),
+            Path(f"/usr/sbin/{n}"),
+            Path(f"/usr/local/bin/{n}"),
+        ])
+    return find_executable(names, extras)
+
+
+# --- HTTPX / WHATWEB / NIKTO ---
+
+def parse_httpx_jsonl(raw_output: str) -> List[Dict[str, Any]]:
+    records: List[Dict[str, Any]] = []
+    for line in raw_output.splitlines():
+        line = line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        records.append({
+            "url": str(obj.get("url") or obj.get("input") or ""),
+            "status_code": obj.get("status_code") or obj.get("status-code"),
+            "title": str(obj.get("title") or ""),
+            "webserver": str(obj.get("webserver") or ""),
+            "technologies": list(obj.get("tech") or []),
+            "content_type": str(obj.get("content_type") or obj.get("content-type") or ""),
+            "tls": obj.get("tls") or {},
+        })
+    return records
+
+
+async def run_httpx_probe(
+    ctx: Optional[TaskContext],
+    httpx_bin: str,
+    target_url: str,
+    *,
+    proxy_url: str = "",
+) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
+    args = [httpx_bin, "-u", target_url, "-td", "-title", "-status-code", "-tls-grab", "-json", "-silent", "-nc"]
+    if proxy_url:
+        args.extend(["-http-proxy", proxy_url])
+    ver = (await probe_version(httpx_bin, ["-version"])) or "unknown"
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_httpx_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
+    return res, parse_httpx_jsonl(res.stdout)
+
+
+def parse_whatweb_json(raw_output: str) -> List[str]:
+    techs: List[str] = []
+    for line in raw_output.splitlines():
+        line = line.strip()
+        if not line or not (line.startswith("{") or line.startswith("[")):
+            continue
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        entries = data if isinstance(data, list) else [data]
+        for entry in entries:
+            plugins = entry.get("plugins") if isinstance(entry, dict) else {}
+            if isinstance(plugins, dict):
+                for p_name, meta in plugins.items():
+                    if p_name in ("Title", "IP", "Country", "HTTPServer", "HTML5", "Script"):
+                        continue
+                    vers = meta.get("version") if isinstance(meta, dict) else []
+                    v_str = f" {vers[0]}" if isinstance(vers, list) and vers else ""
+                    techs.append(f"{p_name}{v_str}".strip())
+    return sorted(set(techs))
+
+
+async def run_whatweb_fingerprint(
+    ctx: Optional[TaskContext],
+    whatweb_bin: str,
+    target_url: str,
+) -> tuple[ExecutionResult, List[str]]:
+    args = [whatweb_bin, "-a", "1", "--color=never", "--log-json=-", target_url]
+    ver = (await probe_version(whatweb_bin, ["--version"])) or "unknown"
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_whatweb_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
+    return res, parse_whatweb_json(res.stdout)
+
+
+def parse_nikto_json(raw_text: str, target_url: str) -> List[Dict[str, Any]]:
+    findings: List[Dict[str, Any]] = []
+    if not raw_text.strip():
+        return findings
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return findings
+    hosts = data if isinstance(data, list) else [data]
+    for h in hosts:
+        if not isinstance(h, dict):
+            continue
+        vulns = h.get("vulnerabilities") or []
+        for v in vulns[:20]:
+            if not isinstance(v, dict):
+                continue
+            msg = str(v.get("msg") or "")
+            url = str(v.get("url") or "/")
+            if not msg:
+                continue
+            findings.append({
+                "title": f"Nikto Web Finding ({v.get('id', 'misconfig')})",
+                "severity": "low",
+                "confidence": "medium",
+                "cwe": "CWE-16",
+                "evidence": f"{v.get('method', 'GET')} {url} — {msg[:400]}",
+                "affected_endpoint": f"{target_url.rstrip('/')}/{url.lstrip('/')}",
+                "description": msg,
+                "recommended_fix": "Review server configuration or remove unnecessary exposed resource.",
+                "detection_tool": "nikto",
+            })
+    return findings
+
+
+async def run_nikto_safe(
+    ctx: Optional[TaskContext],
+    nikto_bin: str,
+    target_url: str,
+    *,
+    timeout_sec: float = 180.0,
+) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
+    ver = (await probe_version(nikto_bin, ["-Version"])) or "unknown"
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_nikto_") as tmpdir:
+        out_path = Path(tmpdir) / "nikto.json"
+        args = [nikto_bin, "-h", target_url, "-Tuning", "12", "-Pause", "1", "-maxtime", "90s", "-Format", "json", "-o", str(out_path)]
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
+        raw = out_path.read_text(encoding="utf-8", errors="ignore") if out_path.is_file() else ""
+        return res, parse_nikto_json(raw, target_url)
+
+
+# --- TLS & SSH AUDIT TOOLS ---
+
+def parse_sslscan_xml(xml_text: str, host: str, port: int) -> List[Dict[str, Any]]:
+    findings: List[Dict[str, Any]] = []
+    if not xml_text or "<document" not in xml_text:
+        return findings
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return findings
+
+    deprecated_protos: List[str] = []
+    weak_ciphers: List[str] = []
+    for proto_el in root.findall(".//protocol"):
+        if proto_el.attrib.get("enabled") == "1":
+            pname = f"{proto_el.attrib.get('type', '')} {proto_el.attrib.get('version', '')}".strip()
+            if any(bad in pname.lower() for bad in ("ssl", "1.0", "1.1")):
+                deprecated_protos.append(pname)
+    for c_el in root.findall(".//cipher"):
+        cipher_name = c_el.attrib.get("cipher", "")
+        strength = c_el.attrib.get("strength", "")
+        if strength in ("weak", "insecure") or any(x in cipher_name.upper() for x in ("RC4", "DES", "EXPORT", "NULL")):
+            weak_ciphers.append(f"{cipher_name} ({c_el.attrib.get('sslversion', '')})")
+
+    if deprecated_protos:
+        findings.append({
+            "title": f"Deprecated TLS/SSL Protocols Enabled (Port {port})",
+            "severity": "medium",
+            "confidence": "high",
+            "cwe": "CWE-326",
+            "port": port,
+            "service": "tls",
+            "evidence": f"sslscan confirmed deprecated protocols enabled: {', '.join(sorted(set(deprecated_protos)))}",
+            "description": "Legacy SSLv2/SSLv3/TLS 1.0/TLS 1.1 protocols remain accepted by the listener.",
+            "recommended_fix": "Disable SSLv3, TLS 1.0, and TLS 1.1 and enforce TLS 1.2 / TLS 1.3.",
+            "method": "sslscan --xml",
+        })
+    if weak_ciphers:
+        findings.append({
+            "title": f"Weak TLS Cipher Suites Accepted (Port {port})",
+            "severity": "medium",
+            "confidence": "high",
+            "cwe": "CWE-327",
+            "port": port,
+            "service": "tls",
+            "evidence": f"sslscan weak ciphers: {', '.join(weak_ciphers[:8])}",
+            "description": "Server negotiated weak/deprecated TLS cipher suites.",
+            "recommended_fix": "Restrict cipher suites to AEAD TLS 1.2/1.3 suites (AES-GCM / ChaCha20-Poly1305).",
+            "method": "sslscan --xml",
+        })
+    return findings
+
+
+async def run_sslscan_audit(ctx: Optional[TaskContext], sslscan_bin: str, host: str, port: int) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
+    ver = (await probe_version(sslscan_bin, ["--version"])) or "unknown"
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_sslscan_") as tmpdir:
+        xml_path = Path(tmpdir) / "sslscan.xml"
+        args = [sslscan_bin, "--no-colour", f"--xml={xml_path}", f"{host}:{port}"]
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
+        xml_txt = xml_path.read_text(encoding="utf-8", errors="ignore") if xml_path.is_file() else ""
+        return res, parse_sslscan_xml(xml_txt, host, port)
+
+
+def parse_testssl_json(raw_json: str, port: int) -> List[Dict[str, Any]]:
+    findings: List[Dict[str, Any]] = []
+    if not raw_json.strip():
+        return findings
+    try:
+        entries = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return findings
+    if not isinstance(entries, list):
+        return findings
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        sev_raw = str(item.get("severity") or "").upper()
+        if sev_raw not in ("CRITICAL", "HIGH", "MEDIUM"):
+            continue
+        findings.append({
+            "title": f"TLS Weakness ({item.get('id', 'testssl')}, Port {port})",
+            "severity": sev_raw.lower(),
+            "confidence": "high",
+            "cwe": str(item.get("cwe") or "CWE-326"),
+            "cve": str(item.get("cve") or ""),
+            "port": port,
+            "service": "tls",
+            "evidence": f"testssl.sh {item.get('id')}: {item.get('finding', '')}",
+            "description": f"testssl.sh reported {sev_raw} TLS finding ({item.get('id')}): {item.get('finding', '')}",
+            "recommended_fix": "Update TLS listener policy to TLS 1.2/1.3 AEAD ciphers and remediate certificate warnings.",
+            "method": "testssl.sh --jsonfile",
+        })
+    return findings[:15]
+
+
+async def run_testssl_audit(ctx: Optional[TaskContext], testssl_bin: str, host: str, port: int) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
+    ver = (await probe_version(testssl_bin, ["--version"])) or "unknown"
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_testssl_") as tmpdir:
+        out_file = Path(tmpdir) / "testssl.json"
+        args = [testssl_bin, "--quiet", "--fast", "--jsonfile", str(out_file), f"{host}:{port}"]
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=180.0, tool_version=ver)
+        raw = out_file.read_text(encoding="utf-8", errors="ignore") if out_file.is_file() else ""
+        return res, parse_testssl_json(raw, port)
+
+
+def parse_ssh_audit_json(raw_json: str, port: int) -> List[Dict[str, Any]]:
+    findings: List[Dict[str, Any]] = []
+    if not raw_json.strip():
+        return findings
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return findings
+
+    weak_items: List[str] = []
+    for section in ("kex", "key", "enc", "mac"):
+        for item in data.get(section) or []:
+            if not isinstance(item, dict):
+                continue
+            notes = item.get("notes") or {}
+            if isinstance(notes, dict) and (notes.get("fail") or notes.get("warn")):
+                weak_items.append(f"{section}:{item.get('algorithm', '')}")
+    cves = [c.get("name", "") for c in (data.get("cves") or []) if isinstance(c, dict) and c.get("name")]
+
+    if weak_items or cves:
+        ev = []
+        if weak_items:
+            ev.append(f"Weak/warn algorithms: {', '.join(weak_items[:10])}")
+        if cves:
+            ev.append(f"Version-matched CVEs: {', '.join(cves[:6])}")
+        findings.append({
+            "title": f"ssh-audit Weak Cryptographic Posture / CVEs (Port {port})",
+            "severity": "high" if any(isinstance(c, dict) and float(c.get("cvssv2", 0) or 0) >= 7.0 for c in (data.get("cves") or [])) else "medium",
+            "confidence": "high",
+            "cwe": "CWE-327",
+            "cve": ", ".join(cves[:3]),
+            "port": port,
+            "service": "ssh",
+            "evidence": " | ".join(ev),
+            "description": "ssh-audit detected deprecated SSH key-exchange/encryption/MAC algorithms or affected banner signatures.",
+            "recommended_fix": "Harden sshd_config to modern curve25519 KEX, chacha20-poly1305/AES-GCM ciphers, and ETM MACs.",
+            "method": "ssh-audit -j",
+        })
+    return findings
+
+
+async def run_ssh_audit(ctx: Optional[TaskContext], bin_path: str, host: str, port: int) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
+    ver = (await probe_version(bin_path, ["--version"])) or "3.x"
+    args = [bin_path, "-j", "-p", str(port), host]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_sshaudit_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=30.0, tool_version=ver)
+    return res, parse_ssh_audit_json(res.stdout, port)
+
+
+# --- DNS & PASSIVE SUBDOMAIN TOOLS ---
+
+def parse_dnsx_jsonl(raw_output: str) -> List[Dict[str, Any]]:
+    records: List[Dict[str, Any]] = []
+    for line in raw_output.splitlines():
+        line = line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        records.append({
+            "host": str(obj.get("host") or ""),
+            "a": list(obj.get("a") or []),
+            "aaaa": list(obj.get("aaaa") or []),
+            "cname": list(obj.get("cname") or []),
+            "mx": list(obj.get("mx") or []),
+            "ns": list(obj.get("ns") or []),
+            "txt": list(obj.get("txt") or []),
+            "status_code": str(obj.get("status_code") or ""),
+        })
+    return records
+
+
+def parse_subfinder_jsonl(raw_output: str) -> List[str]:
+    hosts: List[str] = []
+    for line in raw_output.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+                h = str(obj.get("host") or "").strip().lower()
+                if h:
+                    hosts.append(h)
+            except json.JSONDecodeError:
+                continue
+        else:
+            hosts.append(line.lower())
+    return sorted(set(hosts))
+
+
+async def run_subfinder_passive(ctx: Optional[TaskContext], bin_path: str, domain: str) -> tuple[ExecutionResult, List[str]]:
+    ver = (await probe_version(bin_path, ["-version"])) or "unknown"
+    args = [bin_path, "-d", domain, "-oJ", "-silent"]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_subfinder_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=120.0, tool_version=ver)
+    return res, parse_subfinder_jsonl(res.stdout)
+
+
+async def run_dnsx_records(ctx: Optional[TaskContext], bin_path: str, domain: str) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
+    ver = (await probe_version(bin_path, ["-version"])) or "unknown"
+    args = [bin_path, "-d", domain, "-a", "-aaaa", "-cname", "-mx", "-ns", "-txt", "-resp", "-json", "-silent"]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_dnsx_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
+    return res, parse_dnsx_jsonl(res.stdout)
+
+
+async def run_amass_passive(ctx: Optional[TaskContext], bin_path: str, domain: str) -> tuple[ExecutionResult, List[str]]:
+    ver = (await probe_version(bin_path, ["-version"])) or "unknown"
+    args = [bin_path, "enum", "-passive", "-d", domain, "-timeout", "2"]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_amass_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=150.0, tool_version=ver)
+    subs = sorted({ln.strip().lower() for ln in res.stdout.splitlines() if ln.strip().endswith(domain.lower()) and " " not in ln.strip()})
+    return res, subs
+
+
+# --- WINDOWS / LINUX / INFRASTRUCTURE NETWORK CLI ADAPTERS ---
+
+async def run_smbclient_anon_shares(ctx: Optional[TaskContext], bin_path: str, host: str, port: int = 445) -> Dict[str, Any]:
+    ver = (await probe_version(bin_path, ["--version"])) or "unknown"
+    args = [bin_path, "-N", "-L", f"//{host}", "-p", str(port)]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_smbclient_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=20.0, tool_version=ver)
+    shares = [ln.strip().split()[0] for ln in res.stdout.splitlines() if ("Disk" in ln or "IPC" in ln or "Printer" in ln) and ln.strip()]
+    return {"execution": res, "shares": shares, "anonymous_listed": res.exit_code == 0 and len(shares) > 0}
+
+
+async def run_ldapsearch_rootdse(ctx: Optional[TaskContext], bin_path: str, host: str, port: int = 389, use_tls: bool = False) -> Dict[str, Any]:
+    scheme = "ldaps" if use_tls else "ldap"
+    args = [bin_path, "-x", "-H", f"{scheme}://{host}:{port}", "-s", "base", "(objectClass=*)", "namingContexts", "defaultNamingContext", "supportedSASLMechanisms"]
+    ver = (await probe_version(bin_path, ["-VV"])) or "openldap"
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_ldap_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=20.0, tool_version=ver)
+    naming = [ln.split(":", 1)[1].strip() for ln in res.stdout.splitlines() if ln.lower().startswith("namingcontexts:")]
+    return {"execution": res, "anonymous_rootdse": res.exit_code == 0 and ("dn:" in res.stdout.lower() or len(naming) > 0), "naming_contexts": naming}
+
+
+async def run_showmount_exports(ctx: Optional[TaskContext], bin_path: str, host: str) -> Dict[str, Any]:
+    ver = (await probe_version(bin_path, ["--version"])) or "nfs-common"
+    args = [bin_path, "-e", host]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_showmount_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version=ver)
+    exports = [ln.strip() for ln in res.stdout.splitlines() if ln.strip().startswith("/")]
+    return {"execution": res, "exports": exports}
+
+
+async def run_rpcinfo_probe(ctx: Optional[TaskContext], bin_path: str, host: str) -> Dict[str, Any]:
+    args = [bin_path, "-p", host]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_rpcinfo_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version="rpcbind")
+    services = [ln.strip() for ln in res.stdout.splitlines()[1:] if ln.strip()] if res.exit_code == 0 else []
+    return {"execution": res, "services": services}
+
+
+async def run_snmpwalk_explicit(ctx: Optional[TaskContext], bin_path: str, host: str, port: int, community: str) -> Dict[str, Any]:
+    if not community:
+        return {"checked": False, "responded": False}
+    ver = (await probe_version(bin_path, ["-V"])) or "net-snmp"
+    args = [bin_path, "-v2c", "-c", community, f"{host}:{port}", "1.3.6.1.2.1.1"]
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_snmp_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version=ver)
+    return {"checked": True, "execution": res, "responded": res.exit_code == 0 and len(res.stdout.strip()) > 0}

@@ -25,14 +25,14 @@ chmod +x scripts/setup_kali_wsl.sh
 
 What `scripts/setup_kali_wsl.sh` does:
 1. Checks `sudo -n true` (falls back gracefully to interactive `sudo` only if required).
-2. Updates packages with `DEBIAN_FRONTEND=noninteractive` and installs Python 3, `python3-venv`, `python3-pip`, `nmap`, `bind9-dnsutils`, `curl`, and `dirb` wordlists.
+2. Updates packages with `DEBIAN_FRONTEND=noninteractive` and installs Python 3, `python3-venv`, `python3-pip`, `nmap`, `dnsutils`, `curl`, `git`, `nuclei`, `katana`, `httpx-toolkit`, `wapiti`, `whatweb`, `nikto`, `testssl.sh`, `sslscan`, `ssh-audit`, `dnsx`, `subfinder`, `enum4linux-ng`, `smbclient`, `ldap-utils`, `snmp`, `nfs-common`, `rpcbind`, `gobuster`, `feroxbuster`, `sqlmap`, `netexec`, `hydra`, `medusa`, and `dirb`.
 3. Creates an isolated Linux virtual environment `.venv_wsl` alongside the repository without overwriting Windows `.venv`.
-4. Installs `setuptools`, `wheel`, `requirements.txt`, and editable/standard CyberReconix console entrypoint `.venv_wsl/bin/cyberreconix`.
+4. Installs `requirements.txt`, `offat`, `wapiti3`, `ssh-audit`, and prepares `.venv_wsl/bin/python cyberreconix.py`.
 
 ## Optional Extra Kali Security Binaries
 
 ```bash
-sudo -n apt-get update && sudo -n apt-get install -y nuclei gobuster feroxbuster httpx-toolkit zaproxy wpscan netexec sqlmap cloud-enum
+sudo -n apt-get update && sudo -n apt-get install -y amass wpscan zaproxy
 ```
 
 ## Verify & Run Inside Kali WSL

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Activity,
+  BookOpen,
   Bot,
   Bug,
   Building2,
@@ -15,11 +16,14 @@ import {
   OctagonX,
   Settings,
   Shield,
+  ShieldCheck,
   Wrench,
 } from 'lucide-react'
 import { api } from './api/client'
+import { ToolHelpModal } from './components/ToolHelpModal'
 import { AIAssistantPage } from './pages/AIAssistantPage'
 import { BruteForcePage } from './pages/BruteForcePage'
+import { BurpSuitePage } from './pages/BurpSuitePage'
 import { CloudAssessmentPage } from './pages/CloudAssessmentPage'
 import { EvidencePage } from './pages/EvidencePage'
 import { LiveScannerPage } from './pages/LiveScannerPage'
@@ -29,6 +33,7 @@ import { ProjectsPage } from './pages/ProjectsPage'
 import { RedTeamPage } from './pages/RedTeamPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { ToolHelpPage } from './pages/ToolHelpPage'
 import { ToolManagerPage } from './pages/ToolManagerPage'
 import { VulnerabilitiesPage } from './pages/VulnerabilitiesPage'
 import { WebAssessmentPage } from './pages/WebAssessmentPage'
@@ -41,10 +46,12 @@ const NAV_ITEMS = [
   { id: 'redteam', label: 'Red Team Recon', icon: Building2 },
   { id: 'cloud', label: 'Cloud Assessment', icon: Cloud },
   { id: 'bruteforce', label: 'Brute Force', icon: Lock },
+  { id: 'burp', label: 'Burp Suite', icon: ShieldCheck },
   { id: 'vulnerabilities', label: 'Vulnerabilities', icon: Bug },
   { id: 'evidence', label: 'Evidence', icon: FileTerminal },
   { id: 'reports', label: 'Reports', icon: FileText },
   { id: 'tools', label: 'Tool Manager', icon: Wrench },
+  { id: 'tool-help', label: 'Tool Help & Docs', icon: BookOpen },
   { id: 'ai', label: 'AI Assistant', icon: Bot },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
@@ -52,6 +59,7 @@ const NAV_ITEMS = [
 export function App() {
   const [activeTab, setActiveTab] = useState('overview')
   const [selectedProjectId, setSelectedProjectId] = useState('')
+  const [helpTool, setHelpTool] = useState<string | null>(null)
   const [runningCount, setRunningCount] = useState(0)
   const [health, setHealth] = useState<{ version?: string; os?: { system: string; db_backend?: string; install_mode?: string } }>({})
 
@@ -131,7 +139,7 @@ export function App() {
             <OctagonX className="w-3.5 h-3.5" /> Emergency Stop All
           </button>
           <div className="flex items-center justify-between px-1 text-[10px]">
-            <span>v{health.version || '1.0.0'}</span>
+            <span>v{health.version || '1.1.0'}</span>
             <span>{health.os?.install_mode || 'direct'} &bull; {health.os?.db_backend || 'sqlite'}</span>
           </div>
         </div>
@@ -146,6 +154,7 @@ export function App() {
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
               onLaunched={() => setActiveTab('live-scanner')}
+              onOpenHelp={setHelpTool}
             />
           )}
           {activeTab === 'web' && (
@@ -153,6 +162,7 @@ export function App() {
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
               onLaunched={() => setActiveTab('live-scanner')}
+              onOpenHelp={setHelpTool}
             />
           )}
           {activeTab === 'redteam' && (
@@ -160,6 +170,7 @@ export function App() {
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
               onLaunched={() => setActiveTab('live-scanner')}
+              onOpenHelp={setHelpTool}
             />
           )}
           {activeTab === 'cloud' && (
@@ -167,6 +178,7 @@ export function App() {
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
               onLaunched={() => setActiveTab('live-scanner')}
+              onOpenHelp={setHelpTool}
             />
           )}
           {activeTab === 'bruteforce' && (
@@ -174,17 +186,27 @@ export function App() {
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
               onLaunched={() => setActiveTab('live-scanner')}
+              onOpenHelp={setHelpTool}
             />
           )}
-          {activeTab === 'live-scanner' && <LiveScannerPage />}
+          {activeTab === 'burp' && (
+            <BurpSuitePage
+              selectedProjectId={selectedProjectId}
+              onSelectProject={setSelectedProjectId}
+              onOpenHelp={setHelpTool}
+            />
+          )}
+          {activeTab === 'live-scanner' && <LiveScannerPage onOpenHelp={setHelpTool} onNavigate={setActiveTab} />}
           {activeTab === 'vulnerabilities' && <VulnerabilitiesPage selectedProjectId={selectedProjectId} />}
           {activeTab === 'evidence' && <EvidencePage selectedProjectId={selectedProjectId} onSelectProject={setSelectedProjectId} />}
           {activeTab === 'reports' && <ReportsPage selectedProjectId={selectedProjectId} onSelectProject={setSelectedProjectId} />}
-          {activeTab === 'tools' && <ToolManagerPage />}
+          {activeTab === 'tools' && <ToolManagerPage onOpenHelp={setHelpTool} onNavigate={setActiveTab} />}
+          {activeTab === 'tool-help' && <ToolHelpPage />}
           {activeTab === 'ai' && <AIAssistantPage selectedProjectId={selectedProjectId} onSelectProject={setSelectedProjectId} onNavigate={setActiveTab} />}
           {activeTab === 'settings' && <SettingsPage />}
         </div>
       </main>
+      <ToolHelpModal toolName={helpTool} onClose={() => setHelpTool(null)} />
     </div>
   )
 }

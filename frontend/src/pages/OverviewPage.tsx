@@ -135,8 +135,8 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
         ))}
       </div>
 
-      {/* Infrastructure Health Summary Row (Tool Health, Docker Health, Latest Updates) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Infrastructure Health Summary Row (Tool Health, Docker Health, Burp Suite, Updates) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <div
           onClick={() => onNavigate('tools')}
           className="cursor-pointer bg-[#0A0A0A] border border-zinc-800/90 hover:border-cyan-700/60 rounded-lg p-4 flex items-center justify-between transition"
@@ -174,13 +174,29 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
         </div>
 
         <div
+          onClick={() => onNavigate('burp')}
+          className="cursor-pointer bg-[#0A0A0A] border border-zinc-800/90 hover:border-amber-700/60 rounded-lg p-4 flex items-center justify-between transition"
+        >
+          <div>
+            <div className="text-xs text-zinc-400">Burp Suite Bridge</div>
+            <div className={`text-base font-bold mt-1 ${data.burp_status?.enabled ? 'text-emerald-400' : 'text-zinc-200'}`}>
+              {data.burp_status?.enabled ? 'Enabled (Proxy Active)' : 'Disabled (Standby)'}
+            </div>
+            <div className="text-[11px] text-zinc-400 mt-0.5 font-mono truncate max-w-[200px]">
+              {data.burp_status?.proxy_url || '127.0.0.1:8080'}
+            </div>
+          </div>
+          <ShieldAlert className={`w-6 h-6 ${data.burp_status?.enabled ? 'text-emerald-400' : 'text-amber-400'}`} />
+        </div>
+
+        <div
           onClick={() => onNavigate('settings')}
           className="cursor-pointer bg-[#0A0A0A] border border-zinc-800/90 hover:border-fuchsia-700/60 rounded-lg p-4 flex items-center justify-between transition"
         >
           <div>
             <div className="text-xs text-zinc-400">Latest Updates &amp; Backups</div>
             <div className="text-base font-bold text-zinc-100 mt-1">
-              v{data.latest_updates?.installed_version || '1.0.0'}
+              v{data.latest_updates?.installed_version || '1.1.0'}
             </div>
             <div className="text-[11px] text-zinc-400 mt-0.5">
               {data.latest_updates?.repo || 'VictorAzariah/CyberReconix'} &bull; {data.latest_updates?.backups_count ?? 0} backup(s)

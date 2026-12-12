@@ -2,6 +2,7 @@
 Cross-platform Tool Manager for CyberReconix:
 - Read-only tool & cross-environment status auditing (`--check-tool-status`)
 - Independent, checksum/package-manager-backed external tool updates (`--update-tools`)
+- Rich registry metadata (categories, OS support, rate limits, risk tiers, last execution telemetry)
 - Strict protection of updated local PathPlunderer v4.3 & EndpointGalaxy v4.2.0 modules
 """
 
@@ -13,6 +14,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +25,7 @@ from app.adapters.endpoint_galaxy import find_endpoint_galaxy
 from app.adapters.nmap_adapter import find_nmap, has_raw_socket_privileges
 from app.adapters.nuclei_adapter import find_nuclei
 from app.adapters.path_discovery import find_feroxbuster, find_gobuster, find_pathplunderer
+from app.adapters.tool_registry import TOOL_BY_NAME, TOOL_REGISTRY
 from app.adapters.trivy_adapter import find_trivy
 from app.adapters.web_tools import find_httpx_bin, find_wpscan_bin, find_zap_bin
 from app.config import (
@@ -49,7 +52,6 @@ def _is_update_available(installed: Optional[str], latest: str) -> bool:
     lat_t = _parse_semver(latest)
     if not inst_t or not lat_t:
         return False
-    # Normalize lengths
     maxlen = max(len(inst_t), len(lat_t))
     inst_p = inst_t + (0,) * (maxlen - len(inst_t))
     lat_p = lat_t + (0,) * (maxlen - len(lat_t))
@@ -62,11 +64,13 @@ def _detect_install_method(name: str, exe: Optional[str]) -> str:
     if not exe:
         return "not_installed"
     low = exe.lower().replace("\\", "/")
+    if "burpsuite" in low:
+        return "native_installer"
     if "/go/bin/" in low or "gopath" in low:
         return "go"
     if ".venv" in low or "site-packages" in low or "pipx" in low:
         return "pip"
-    if "/usr/bin/" in low or "/bin/" in low or "/usr/sbin/" in low:
+    if "/usr/bin/" in low or "/bin/" in low or "/usr/sbin/" in low or "/sbin/" in low:
         return "apt" if platform.system() == "Linux" else "system_path"
     if "/usr/local/bin/" in low:
         return "official_binary"
@@ -77,246 +81,35 @@ def _detect_install_method(name: str, exe: Optional[str]) -> str:
     return "system_path"
 
 
-TOOL_REGISTRY: List[Dict[str, Any]] = [
-    {
-        "name": "pathplunderer",
-        "display_name": "PathPlunderer (Bundled)",
-        "bin_names": [],
-        "mandatory": True,
-        "latest": "4.3",
-        "docker_service": "worker-web",
-        "apt_pkg": None,
-        "winget_id": None,
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "python",
-        "description": "Integrated safe directory, subdomain, and virtual host discovery engine (Apache-2.0).",
-        "install": {"windows": "Bundled inside CyberReconix", "linux": "Bundled inside CyberReconix"},
-    },
-    {
-        "name": "endpoint_galaxy",
-        "display_name": "EndpointGalaxy (Bundled)",
-        "bin_names": [],
-        "mandatory": True,
-        "latest": "4.2.0",
-        "docker_service": "worker-web",
-        "apt_pkg": None,
-        "winget_id": None,
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "python",
-        "description": "Integrated passive/approval-gated attack surface and subdomain discovery engine (MIT).",
-        "install": {"windows": "Bundled inside CyberReconix", "linux": "Bundled inside CyberReconix"},
-    },
-    {
-        "name": "nmap",
-        "display_name": "Nmap",
-        "bin_names": ["nmap"],
-        "mandatory": False,
-        "latest": "7.95",
-        "docker_service": "worker-network",
-        "apt_pkg": "nmap",
-        "winget_id": "Insecure.Nmap",
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "native",
-        "description": "Conservative TCP/UDP port discovery, -sV -sC, and reviewed non-destructive NSE checks.",
-        "install": {"windows": "winget install Insecure.Nmap", "linux": "sudo apt-get install -y nmap"},
-    },
-    {
-        "name": "nuclei",
-        "display_name": "Nuclei",
-        "bin_names": ["nuclei"],
-        "mandatory": False,
-        "latest": "3.3.7",
-        "docker_service": None,
-        "apt_pkg": "nuclei",
-        "winget_id": None,
-        "go_pkg": "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.3.7",
-        "pip_pkg": None,
-        "requires_runtime": "go_or_binary",
-        "description": "Template-based scanner restricted to safe misconfig/exposure/TLS/tech tags.",
-        "install": {
-            "windows": "go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.3.7",
-            "linux": "sudo apt-get install -y nuclei",
-        },
-    },
-    {
-        "name": "trivy",
-        "display_name": "Trivy",
-        "bin_names": ["trivy"],
-        "mandatory": False,
-        "latest": "0.77.0",
-        "docker_service": "worker-cloud",
-        "apt_pkg": "trivy",
-        "winget_id": "AquaSecurity.Trivy",
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "native",
-        "description": "Container image, repository, and Infrastructure-as-Code vulnerability scanner.",
-        "install": {"windows": "winget install AquaSecurity.Trivy", "linux": "Official Aqua release (checksum verified)"},
-    },
-    {
-        "name": "gobuster",
-        "display_name": "Gobuster",
-        "bin_names": ["gobuster"],
-        "mandatory": False,
-        "latest": "3.6.0",
-        "docker_service": None,
-        "apt_pkg": "gobuster",
-        "winget_id": None,
-        "go_pkg": "github.com/OJ/gobuster/v3@v3.6.0",
-        "pip_pkg": None,
-        "requires_runtime": "go_or_binary",
-        "description": "First external fallback directory discovery tool.",
-        "install": {"windows": "go install github.com/OJ/gobuster/v3@v3.6.0", "linux": "sudo apt-get install -y gobuster"},
-    },
-    {
-        "name": "feroxbuster",
-        "display_name": "Feroxbuster",
-        "bin_names": ["feroxbuster"],
-        "mandatory": False,
-        "latest": "2.11.0",
-        "docker_service": None,
-        "apt_pkg": "feroxbuster",
-        "winget_id": "epi052.feroxbuster",
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "native",
-        "description": "Secondary external fallback directory discovery tool.",
-        "install": {"windows": "winget install epi052.feroxbuster", "linux": "sudo apt-get install -y feroxbuster"},
-    },
-    {
-        "name": "httpx",
-        "display_name": "httpx (ProjectDiscovery)",
-        "bin_names": ["httpx"],
-        "mandatory": False,
-        "latest": "1.6.9",
-        "docker_service": None,
-        "apt_pkg": "httpx-toolkit",
-        "winget_id": None,
-        "go_pkg": "github.com/projectdiscovery/httpx/cmd/httpx@v1.6.9",
-        "pip_pkg": None,
-        "requires_runtime": "go_or_binary",
-        "description": "Optional fast HTTP/technology prober (CyberReconix built-in Python httpx always active).",
-        "install": {
-            "windows": "go install -v github.com/projectdiscovery/httpx/cmd/httpx@v1.6.9",
-            "linux": "sudo apt-get install -y httpx-toolkit",
-        },
-    },
-    {
-        "name": "zap",
-        "display_name": "OWASP ZAP (Baseline/Passive)",
-        "bin_names": ["zap.sh", "zap-baseline.py", "zaproxy"],
-        "mandatory": False,
-        "latest": "2.15.0",
-        "docker_service": None,
-        "apt_pkg": "zaproxy",
-        "winget_id": "OWASP.ZAP",
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "java",
-        "description": "Optional passive web baseline configuration scanner.",
-        "install": {"windows": "winget install OWASP.ZAP", "linux": "sudo apt-get install -y zaproxy"},
-    },
-    {
-        "name": "wpscan",
-        "display_name": "WPScan (Passive Enum)",
-        "bin_names": ["wpscan"],
-        "mandatory": False,
-        "latest": "3.8.27",
-        "docker_service": None,
-        "apt_pkg": "wpscan",
-        "winget_id": None,
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "ruby",
-        "description": "Optional WordPress version/plugin passive assessment (built-in passive WP/Drupal checks active).",
-        "install": {"windows": "gem install wpscan", "linux": "sudo apt-get install -y wpscan"},
-    },
-    {
-        "name": "netexec",
-        "display_name": "NetExec (nxc)",
-        "bin_names": ["nxc", "netexec"],
-        "mandatory": False,
-        "latest": "1.3.0",
-        "docker_service": None,
-        "apt_pkg": "netexec",
-        "winget_id": None,
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "python",
-        "description": "Optional SMB/LDAP/network enumeration integration (automated password spraying disabled by policy).",
-        "install": {"windows": "Install via Kali WSL: sudo apt-get install -y netexec", "linux": "sudo apt-get install -y netexec"},
-    },
-    {
-        "name": "sqlmap",
-        "display_name": "SQLMap (External Detection)",
-        "bin_names": ["sqlmap"],
-        "mandatory": False,
-        "latest": "1.8",
-        "docker_service": None,
-        "apt_pkg": "sqlmap",
-        "winget_id": None,
-        "go_pkg": None,
-        "pip_pkg": "sqlmap",
-        "requires_runtime": "python",
-        "description": "Optional external diagnostic binary check (automated exploitation disabled by CyberReconix safety policy).",
-        "install": {"windows": "Install in Kali WSL: sudo apt-get install -y sqlmap", "linux": "sudo apt-get install -y sqlmap"},
-    },
-    {
-        "name": "cloud_enum",
-        "display_name": "CloudEnum",
-        "bin_names": ["cloud_enum", "cloud_enum.py"],
-        "mandatory": False,
-        "latest": "0.7",
-        "docker_service": None,
-        "apt_pkg": "cloud-enum",
-        "winget_id": None,
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "python",
-        "description": "Optional cloud metadata integration (third-party bucket enumeration disabled by policy; built-in scoped DNS/HEAD checks active).",
-        "install": {"windows": "Built-in scoped CloudAssessor active", "linux": "sudo apt-get install -y cloud-enum"},
-    },
-    {
-        "name": "lazys3",
-        "display_name": "LazyS3",
-        "bin_names": ["lazys3"],
-        "mandatory": False,
-        "latest": "1.0",
-        "docker_service": None,
-        "apt_pkg": None,
-        "winget_id": None,
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "ruby",
-        "description": "Optional legacy S3 adapter check (blind bucket brute-forcing disabled; scoped CloudAssessor active).",
-        "install": {"windows": "Built-in scoped CloudAssessor active", "linux": "Built-in scoped CloudAssessor active"},
-    },
-    {
-        "name": "git",
-        "display_name": "Git",
-        "bin_names": ["git"],
-        "mandatory": False,
-        "latest": "2.47.0",
-        "docker_service": "backend",
-        "apt_pkg": "git",
-        "winget_id": "Git.Git",
-        "go_pkg": None,
-        "pip_pkg": None,
-        "requires_runtime": "native",
-        "description": "Version control used for verified CyberReconix application updates.",
-        "install": {"windows": "winget install Git.Git", "linux": "sudo apt-get install -y git"},
-    },
-]
+def _venv_script_candidates(names: List[str]) -> List[Path]:
+    dirs: List[Path] = []
+    bin_sub = "Scripts" if platform.system() == "Windows" else "bin"
+    for d in (
+        Path(sys.executable).parent,
+        Path(sys.prefix) / bin_sub,
+        Path(sys.executable).resolve().parent,
+    ):
+        if d not in dirs:
+            dirs.append(d)
+    cands: List[Path] = []
+    for py_dir in dirs:
+        for nm in names:
+            cands.append(py_dir / nm)
+            if platform.system() == "Windows" and not nm.endswith(".exe"):
+                cands.append(py_dir / f"{nm}.exe")
+    return cands
 
 
 class ToolManager:
-    """Detects bundled & external tools, versions, Docker/WSL availability, compatibility, and safe upgrades."""
+    """Detects bundled & external tools, versions, Docker/WSL availability, telemetry, and safe upgrades."""
+
+    def __init__(self, db: Optional[Any] = None) -> None:
+        self.db = db
 
     def _resolve_tool_path(self, name: str, custom_paths: Dict[str, str]) -> Optional[str]:
         custom = custom_paths.get(name)
+        extras: List[Path] = [Path(custom)] if custom else []
+
         if name == "nmap":
             return find_nmap(custom)
         if name == "nuclei":
@@ -337,40 +130,70 @@ class ToolManager:
             return find_zap_bin(custom)
         if name == "wpscan":
             return find_wpscan_bin(custom)
-        if name == "netexec":
-            extras = [Path(custom)] if custom else []
-            return find_executable(["nxc", "nxc.exe", "netexec"], extras)
-        if name == "sqlmap":
-            extras = [Path(custom)] if custom else []
-            return find_executable(["sqlmap", "sqlmap.py"], extras)
-        if name == "cloud_enum":
-            extras = [Path(custom)] if custom else []
-            return find_executable(["cloud_enum", "cloud_enum.py"], extras)
-        if name == "lazys3":
-            extras = [Path(custom)] if custom else []
-            return find_executable(["lazys3"], extras)
+        if name == "burpsuite":
+            if platform.system() == "Windows":
+                local = Path(os.environ.get("LOCALAPPDATA", ""))
+                extras.extend([
+                    local / "Programs" / "BurpSuite" / "BurpSuite.exe",
+                    local / "Programs" / "BurpSuiteCommunity" / "BurpSuiteCommunity.exe",
+                    Path(r"C:\Program Files\BurpSuitePro\BurpSuitePro.exe"),
+                    Path(r"C:\Program Files\BurpSuiteCommunity\BurpSuiteCommunity.exe"),
+                ])
+            else:
+                extras.extend([Path("/usr/bin/burpsuite"), Path("/usr/local/bin/burpsuite")])
+            return find_executable(["BurpSuite.exe", "BurpSuiteCommunity.exe", "BurpSuitePro.exe", "burpsuite"], extras)
+
         if name == "git":
-            extras = [Path(custom)] if custom else []
             if platform.system() == "Windows":
                 extras.extend([
                     Path(r"C:\Program Files\Git\cmd\git.exe"),
                     Path(r"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\TeamFoundation\Team Explorer\Git\cmd\git.exe"),
                 ])
             return find_executable(["git", "git.exe"], extras)
-        return None
+
+        meta = TOOL_BY_NAME.get(name)
+        if not meta:
+            return None
+
+        bin_names = list(meta.get("bin_names", []))
+        if platform.system() == "Windows":
+            win_names = []
+            for b in bin_names:
+                win_names.append(b if b.endswith((".exe", ".bat", ".cmd", ".py")) else f"{b}.exe")
+                win_names.append(b)
+            bin_names = win_names
+        else:
+            for b in bin_names:
+                extras.extend([Path(f"/usr/bin/{b}"), Path(f"/usr/sbin/{b}"), Path(f"/usr/local/bin/{b}")])
+        extras.extend(_venv_script_candidates(meta.get("bin_names", [])))
+        if meta.get("go_pkg"):
+            for b in meta.get("bin_names", []):
+                extras.append(Path.home() / "go" / "bin" / (f"{b}.exe" if platform.system() == "Windows" else b))
+        return find_executable(bin_names, extras)
 
     def _probe_kali_wsl_binaries(self) -> Dict[str, Optional[str]]:
         """Non-destructively inspect which external tools exist in Kali WSL when running on Windows."""
         result: Dict[str, Optional[str]] = {}
         if platform.system() != "Windows" or not shutil.which("wsl"):
             return result
-        bins = sorted({b for entry in TOOL_REGISTRY for b in entry.get("bin_names", [])})
+        bins = sorted({b for entry in TOOL_REGISTRY for b in entry.get("bin_names", []) if " " not in b})
+        probe_list = " ".join(bins)
+        proj_posix = str(Path(__file__).resolve().parents[3])
+        if len(proj_posix) >= 2 and proj_posix[1] == ":":
+            drive = proj_posix[0].lower()
+            rest = proj_posix[2:].replace("\\", "/")
+            proj_posix = f"/mnt/{drive}{rest}"
+        wsl_venv_bin = f"{proj_posix}/.venv_wsl/bin"
         try:
             proc = subprocess.run(
-                ["wsl", "-d", "kali-linux", "-e", "bash", "-lc", "for c in " + " ".join(bins) + "; do p=$(command -v $c 2>/dev/null); echo \"$c=$p\"; done"],
+                [
+                    "wsl", "-d", "kali-linux", "-e", "bash", "-lc",
+                    f'PATH="{wsl_venv_bin}:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin:$HOME/go/bin:$PATH"; '
+                    f'for c in {probe_list}; do p=$(command -v "$c" 2>/dev/null); echo "$c=$p"; done',
+                ],
                 capture_output=True,
                 text=True,
-                timeout=4.0,
+                timeout=6.0,
             )
             if proc.returncode == 0:
                 for line in proc.stdout.splitlines():
@@ -421,9 +244,10 @@ class ToolManager:
         *,
         wsl_map: Optional[Dict[str, Optional[str]]] = None,
         docker_map: Optional[Dict[str, bool]] = None,
+        tool_states: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         custom_paths = custom_paths or {}
-        meta = next((t for t in TOOL_REGISTRY if t["name"] == name), None)
+        meta = TOOL_BY_NAME.get(name)
         if not meta:
             raise ValueError(f"Unknown tool: {name}")
 
@@ -445,12 +269,36 @@ class ToolManager:
                 version = await probe_version(exe, ["--version"])
                 if not has_raw_socket_privileges():
                     compat_note = "Installed (unprivileged: TCP Connect -sT fallback active; needs CAP_NET_RAW or Admin+Npcap for -sS)"
-            elif name in ("nuclei", "httpx"):
-                version = await probe_version(exe, ["-version"])
-            elif name == "gobuster":
-                version = await probe_version(exe, ["version"])
+            elif name == "burpsuite":
+                conf = Path(exe).resolve().parent / ".install4j" / "i4jparams.conf"
+                if conf.is_file():
+                    txt = conf.read_text(encoding="utf-8", errors="ignore")
+                    m = re.search(r'applicationVersion="([^"]+)"', txt)
+                    version = m.group(1) if m else "installed"
+                else:
+                    version = "installed"
+                compat_note = "Local Burp Suite desktop installation detected (dedicated proxy profile mode)."
+            elif name == "offat":
+                import importlib.metadata
+                try:
+                    version = importlib.metadata.version("offat")
+                except Exception:
+                    version = await probe_version(exe, list(meta.get("version_command") or ["--version"]))
+            elif name == "ssh_audit":
+                import importlib.metadata
+                try:
+                    version = importlib.metadata.version("ssh-audit")
+                except Exception:
+                    version = await probe_version(exe, ["--version"])
+            elif name == "rpcinfo":
+                version = "rpcbind (system)"
             else:
-                version = await probe_version(exe, ["--version"])
+                raw_vcmd = meta.get("version_command")
+                vflags = list(raw_vcmd) if raw_vcmd is not None else ["--version"]
+                if vflags:
+                    version = await probe_version(exe, vflags)
+                else:
+                    version = "system"
         else:
             compat_note = "Not installed — built-in CyberReconix safe capabilities remain active."
 
@@ -470,6 +318,9 @@ class ToolManager:
             kali_avail = None
 
         docker_live = docker_map.get(name) if docker_map is not None else None
+        states_map = tool_states if tool_states is not None else (self.db.get_tool_states() if self.db else {})
+        tstate = states_map.get(name, {})
+
         info = ToolInfo(
             name=name,
             display_name=meta["display_name"],
@@ -485,6 +336,8 @@ class ToolManager:
         )
         out = asdict(info)
         out["description"] = meta["description"]
+        out["category"] = meta.get("category", "web")
+        out["categories"] = meta.get("categories", [])
         out["pinned_verified_version"] = meta["latest"]
         out["install_method"] = install_method
         out["dependency_status"] = dep_status
@@ -492,6 +345,21 @@ class ToolManager:
         out["docker_available"] = bool(docker_live)
         out["docker_image_service"] = meta.get("docker_service")
         out["kali_wsl_available"] = kali_avail
+        out["enabled"] = bool(tstate.get("enabled", True))
+        out["last_execution"] = tstate.get("last_execution", "")
+        out["last_status"] = tstate.get("last_status", "")
+        out["last_error"] = tstate.get("last_error", "")
+        out["subcommands"] = sorted((meta.get("subcommands") or {}).keys())
+        out["help_flags"] = meta.get("help_command", ["--help"])
+        out["risk_classification"] = meta.get("risk_classification", "low")
+        out["default_rate_limit"] = meta.get("default_rate_limit", "conservative")
+        out["timeout_sec"] = meta.get("timeout_sec", 120)
+        out["supported_profiles"] = meta.get("supported_profiles", [])
+        out["supported_os"] = meta.get("supported_os", [])
+        out["supported_install_modes"] = meta.get("supported_install_modes", [])
+        out["input_formats"] = meta.get("input_formats", [])
+        out["output_formats"] = meta.get("output_formats", [])
+        out["official_repo"] = meta.get("official_repo", "")
         return out
 
     async def check_all(
@@ -502,10 +370,20 @@ class ToolManager:
     ) -> Dict[str, Any]:
         wsl_map = await asyncio.to_thread(self._probe_kali_wsl_binaries) if include_env_probes else None
         docker_map = await asyncio.to_thread(self._probe_docker_containers) if include_env_probes else None
+        tool_states = self.db.get_tool_states() if self.db else {}
 
         tools = list(
             await asyncio.gather(
-                *(self.check_tool(entry["name"], custom_paths, wsl_map=wsl_map, docker_map=docker_map) for entry in TOOL_REGISTRY)
+                *(
+                    self.check_tool(
+                        entry["name"],
+                        custom_paths,
+                        wsl_map=wsl_map,
+                        docker_map=docker_map,
+                        tool_states=tool_states,
+                    )
+                    for entry in TOOL_REGISTRY
+                )
             )
         )
         wl = detect_common_wordlist((custom_paths or {}).get("wordlist"))
@@ -518,10 +396,11 @@ class ToolManager:
             "wordlists": wordlists_inventory,
             "builtin_modules": [
                 {"name": "scope_engine", "status": "active", "description": "Deterministic IP / CIDR / domain scope & rate governor"},
-                {"name": "network_assessor", "status": "active", "description": "Non-destructive SSH / SMB / LDAP / SNMP / FTP / NFS / DNS / TLS posture"},
-                {"name": "web_assessor", "status": "active", "description": "Built-in HTTP / TLS / headers / CORS / cookie / CMS hygiene inspector"},
+                {"name": "network_assessor", "status": "active", "description": "Non-destructive 25+ protocol service posture auditor"},
+                {"name": "web_assessor", "status": "active", "description": "All-port HTTP/HTTPS detector + TLS/headers/CORS/CMS auditor"},
                 {"name": "pathplunderer_internal", "status": "active", "description": "Bundled PathPlunderer v4.3 safe directory / subdomain / vhost engine"},
                 {"name": "endpointgalaxy_internal", "status": "active", "description": "Bundled EndpointGalaxy v4.2.0 attack surface engine"},
+                {"name": "burp_bridge", "status": "active", "description": "Switchable Burp Suite proxy forwarding & REST correlation bridge"},
                 {"name": "severity_engine", "status": "active", "description": "Deterministic CVSS / evidence / confidence severity engine"},
                 {"name": "report_generator", "status": "active", "description": "Built-in HTML, DOCX, and PDF report engine"},
             ],
@@ -589,7 +468,7 @@ class ToolManager:
             has_nopasswd_sudo = (await chk.wait()) == 0
 
         for name in target_names:
-            meta = next((t for t in TOOL_REGISTRY if t["name"] == name), None)
+            meta = TOOL_BY_NAME.get(name)
             if not meta:
                 results.append({"tool": name, "status": "skipped", "detail": "Unknown tool identifier."})
                 continue
@@ -606,7 +485,9 @@ class ToolManager:
             method = cur["install_method"]
             cmd: Optional[List[str]] = None
 
-            if method == "go" or (not cur["installed"] and meta.get("go_pkg") and shutil.which("go")):
+            if method == "pip" or (not cur["installed"] and meta.get("pip_pkg") and not meta.get("apt_pkg")):
+                cmd = [sys.executable, "-m", "pip", "install", "--upgrade", meta["pip_pkg"]]
+            elif method == "go" or (not cur["installed"] and meta.get("go_pkg") and shutil.which("go")):
                 cmd = ["go", "install", "-v", meta["go_pkg"]]
             elif os_name == "Linux" and meta.get("apt_pkg") and ((hasattr(os, "geteuid") and os.geteuid() == 0) or has_nopasswd_sudo):
                 if not apt_updated:
@@ -616,6 +497,8 @@ class ToolManager:
                     apt_updated = True
                 prefix = [] if (hasattr(os, "geteuid") and os.geteuid() == 0) else ["sudo", "-n"]
                 cmd = [*prefix, "apt-get", "install", "-y", meta["apt_pkg"]]
+            elif os_name == "Windows" and meta.get("pip_pkg") and cur["installed"]:
+                cmd = [sys.executable, "-m", "pip", "install", "--upgrade", meta["pip_pkg"]]
             elif os_name == "Windows" and meta.get("winget_id") and shutil.which("winget") and cur["installed"]:
                 cmd = ["winget", "upgrade", "--id", meta["winget_id"], "--exact", "--accept-source-agreements", "--accept-package-agreements"]
 

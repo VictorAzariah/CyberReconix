@@ -11,7 +11,7 @@ The unified CLI entrypoint works identically across all three installation modes
 
 | Flag | Description | Exit Codes |
 | --- | --- | --- |
-| `--version` | Show installed CyberReconix version (`CyberReconix v1.0.0`). | `0` |
+| `--version` | Show installed CyberReconix version (`CyberReconix v1.1.0`). | `0` |
 | `-h`, `--help` | Show complete CLI usage and exit. | `0` |
 | `--json` | Output machine-readable JSON (used with `--check-tool-status`, `--doctor`, `--update`, `--update-tools`, `--backup`, `--restore`). | `0` / mode code |
 | `--yes` | Non-interactive confirmation for `--update`, `--update-tools`, or `--restore`. | Mode code |

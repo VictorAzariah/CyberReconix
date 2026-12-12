@@ -13,10 +13,46 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     unzip \
+    tar \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt && \
+    pip install --no-cache-dir offat wapiti3
+
+# Install checksum-verified ProjectDiscovery & Gobuster web/DNS utilities
+ARG NUCLEI_VERSION=3.11.1
+ARG KATANA_VERSION=1.9.0
+ARG HTTPX_VERSION=1.13.1
+ARG SUBFINDER_VERSION=2.17.0
+ARG DNSX_VERSION=1.3.1
+ARG GOBUSTER_VERSION=3.8.2
+RUN arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+         amd64) pd_arch="linux_amd64"; gb_arch="Linux_x86_64" ;; \
+         arm64) pd_arch="linux_arm64"; gb_arch="Linux_arm64" ;; \
+         *) echo "Unsupported arch: $arch" && exit 1 ;; \
+       esac \
+    && install_pd() { \
+         tool="$1"; ver="$2"; csum="$3"; \
+         curl -fsSL "https://github.com/projectdiscovery/${tool}/releases/download/v${ver}/${tool}_${ver}_${pd_arch}.zip" -o "/tmp/${tool}.zip" \
+         && curl -fsSL "https://github.com/projectdiscovery/${tool}/releases/download/v${ver}/${csum}" -o "/tmp/${tool}_checksums.txt" \
+         && (cd /tmp && grep "${tool}_${ver}_${pd_arch}.zip$" "${tool}_checksums.txt" | awk -v f="${tool}.zip" '{print $1 "  " f}' | sha256sum -c -) \
+         && unzip -qo "/tmp/${tool}.zip" "${tool}" -d /usr/local/bin \
+         && chmod +x "/usr/local/bin/${tool}" \
+         && rm -f "/tmp/${tool}.zip" "/tmp/${tool}_checksums.txt"; \
+       } \
+    && install_pd nuclei "${NUCLEI_VERSION}" "nuclei_${NUCLEI_VERSION}_checksums.txt" \
+    && install_pd katana "${KATANA_VERSION}" "katana-${KATANA_VERSION}-checksums.txt" \
+    && install_pd httpx "${HTTPX_VERSION}" "httpx_${HTTPX_VERSION}_checksums.txt" \
+    && install_pd subfinder "${SUBFINDER_VERSION}" "subfinder_${SUBFINDER_VERSION}_checksums.txt" \
+    && install_pd dnsx "${DNSX_VERSION}" "dnsx_${DNSX_VERSION}_checksums.txt" \
+    && curl -fsSL "https://github.com/OJ/gobuster/releases/download/v${GOBUSTER_VERSION}/gobuster_${gb_arch}.tar.gz" -o /tmp/gobuster.tar.gz \
+    && curl -fsSL "https://github.com/OJ/gobuster/releases/download/v${GOBUSTER_VERSION}/gobuster_${GOBUSTER_VERSION}_checksums.txt" -o /tmp/gobuster_checksums.txt \
+    && (cd /tmp && grep "gobuster_${gb_arch}.tar.gz$" gobuster_checksums.txt | awk '{print $1 "  gobuster.tar.gz"}' | sha256sum -c -) \
+    && tar -xzf /tmp/gobuster.tar.gz -C /usr/local/bin gobuster \
+    && chmod +x /usr/local/bin/gobuster \
+    && rm -f /tmp/gobuster.tar.gz /tmp/gobuster_checksums.txt
 
 COPY backend /app/backend
 COPY cyberreconix /app/cyberreconix

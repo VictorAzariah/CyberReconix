@@ -414,13 +414,14 @@ class DirectoryDiscoveryService:
 
         custom_paths = custom_paths or {}
         attempts: List[Dict[str, str]] = []
-        order = (
-            [preference]
-            if preference in ("builtin", "pathplunderer", "gobuster", "feroxbuster")
-            else ["pathplunderer", "gobuster", "feroxbuster", "builtin"]
-        )
-        if preference != "builtin" and "builtin" not in order:
-            order.append("builtin")
+        if preference in ("auto", "pathplunderer"):
+            order = ["pathplunderer", "gobuster", "feroxbuster", "builtin"]
+        elif preference == "gobuster":
+            order = ["gobuster", "feroxbuster", "pathplunderer", "builtin"]
+        elif preference == "feroxbuster":
+            order = ["feroxbuster", "gobuster", "pathplunderer", "builtin"]
+        else:
+            order = ["builtin"]
 
         for tool in order:
             if ctx:
@@ -451,7 +452,7 @@ class DirectoryDiscoveryService:
                 try:
                     with tempfile.TemporaryDirectory(prefix="cyberreconix_gb_") as tmpdir:
                         args = build_safe_gobuster_command(bin_path, base_url, wordlist_path, rate_limit_rps=rate_limit_rps, threads=threads)
-                        ver = (await probe_version(bin_path, ["version"])) or "unknown"
+                        ver = (await probe_version(bin_path, ["--version"])) or "unknown"
                         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=300.0, tool_version=ver)
                         if res.exit_code == 0:
                             eps = self._parse_gobuster_output(res.stdout, base_url)
@@ -491,24 +492,30 @@ class DirectoryDiscoveryService:
 
     @staticmethod
     def _parse_gobuster_output(stdout: str, base_url: str) -> List[DiscoveredEndpoint]:
+        import re
+        ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
         eps: List[DiscoveredEndpoint] = []
-        for line in stdout.splitlines():
-            line = line.strip()
+        for raw_line in stdout.splitlines():
+            line = ansi_re.sub("", raw_line).strip()
             if not line or "(Status:" not in line:
                 continue
             parts = line.split()
-            path = parts[0]
+            raw_path = parts[0]
+            norm_path = raw_path if raw_path.startswith("/") else f"/{raw_path}"
             status = 200
-            for p in parts:
-                if p.rstrip(")").isdigit():
-                    status = int(p.rstrip(")"))
-                    break
+            m_st = re.search(r"\(Status:\s*(\d+)\)", line)
+            if m_st:
+                status = int(m_st.group(1))
+            size_val = 0
+            m_sz = re.search(r"\[Size:\s*(\d+)\]", line)
+            if m_sz:
+                size_val = int(m_sz.group(1))
             eps.append(
                 DiscoveredEndpoint(
-                    url=urljoin(base_url.rstrip("/") + "/", path.lstrip("/")),
-                    path=path,
+                    url=urljoin(base_url.rstrip("/") + "/", norm_path.lstrip("/")),
+                    path=norm_path,
                     status_code=status,
-                    content_length=0,
+                    content_length=size_val,
                     source_tool="gobuster",
                 )
             )

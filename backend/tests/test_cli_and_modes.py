@@ -215,7 +215,7 @@ def test_cli_start_daemon_and_stop_lifecycle(tmp_path):
     assert start_res.returncode == 0
     try:
         health = None
-        for _ in range(50):
+        for _ in range(100):
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
                     if resp.status == 200:

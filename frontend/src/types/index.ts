@@ -172,6 +172,7 @@ export interface OverviewData {
   tool_health?: { installed: number; total: number; wordlists_count: number }
   docker_health?: { available: boolean; containers_running: number; containers_total: number; resources: Record<string, number> }
   latest_updates?: { installed_version: string; repo: string; backups_count: number }
+  burp_status?: { enabled: boolean; proxy_url: string; installed: boolean; version: string }
   global_paused: boolean
   emergency_stopped: boolean
 }
@@ -218,8 +219,11 @@ export interface EvidenceData {
 export interface ToolStatus {
   name: string
   display_name: string
+  category?: string
+  categories?: string[]
   mandatory: boolean
   installed: boolean
+  enabled?: boolean
   executable_path: string | null
   version: string | null
   latest_known_version: string
@@ -235,6 +239,85 @@ export interface ToolStatus {
   compatibility_note: string
   description: string
   install_instructions: Record<string, string>
+  last_execution?: string
+  last_status?: string
+  last_error?: string
+  subcommands?: string[]
+  help_flags?: string[]
+  risk_classification?: string
+  default_rate_limit?: string
+  timeout_sec?: number
+  supported_profiles?: string[]
+  official_repo?: string
+}
+
+export interface ToolHelpResponse {
+  tool: string
+  display_name: string
+  category: string
+  categories: string[]
+  installed: boolean
+  kali_wsl_available?: boolean | null
+  docker_available?: boolean
+  version: string
+  executable_path: string
+  help_source: string
+  help_command_str?: string
+  raw_output: string
+  subcommands: string[]
+  active_subcommand: string
+  usage_examples: string[]
+  official_repo: string
+  docs_url: string
+  license: string
+  supported_os: string[]
+  supported_install_modes: string[]
+  input_formats: string[]
+  output_formats: string[]
+  default_rate_limit: string
+  timeout_sec: number
+  risk_classification: string
+  supported_profiles: string[]
+  install_instructions: Record<string, string>
+  cached?: boolean
+  cached_at?: string
+}
+
+export interface BurpConfig {
+  enabled: boolean
+  proxy_host: string
+  proxy_port: number
+  proxy_url: string
+  rest_api_url: string
+  install_path: string
+  ca_cert_path: string
+  route_web_scans: boolean
+  route_crawlers: boolean
+  verify_proxy_tls: boolean
+  has_api_key: boolean
+  api_key_preview: string
+  detected_install: { installed: boolean; install_path: string; version: string; edition: string }
+}
+
+export interface DiscoveredPortRecord {
+  id: string
+  project_id: string
+  assessment_run_id: string
+  ip_address: string
+  port: number
+  protocol: string
+  state: string
+  nmap_service: string
+  nmap_version: string
+  web_status: 'yes' | 'no' | 'pending' | 'error'
+  web_scheme: string
+  web_url: string
+  web_server: string
+  web_title: string
+  web_confidence: string
+  manual_verified: number
+  error_detail: string
+  updated_at: string
 }
 
 export interface ToolsSummary {

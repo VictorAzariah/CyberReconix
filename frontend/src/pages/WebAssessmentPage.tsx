@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Globe, Play } from 'lucide-react'
+import { Bug, Globe, HelpCircle, Play, Search } from 'lucide-react'
 import { api } from '../api/client'
 import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
 
@@ -7,11 +7,14 @@ export function WebAssessmentPage({
   selectedProjectId,
   onSelectProject,
   onLaunched,
+  onOpenHelp,
 }: {
   selectedProjectId: string
   onSelectProject: (id: string) => void
   onLaunched: () => void
+  onOpenHelp?: (tool: string) => void
 }) {
+  const [subTab, setSubTab] = useState<'mode3' | 'offat' | 'wapiti' | 'katana'>('mode3')
   const [showChecklist, setShowChecklist] = useState(true)
   const [urlsInput, setUrlsInput] = useState('')
   const [urlValidation, setUrlValidation] = useState<Record<string, unknown> | null>(null)
@@ -20,16 +23,37 @@ export function WebAssessmentPage({
   const [burpProxy, setBurpProxy] = useState('')
   const [customWordlist, setCustomWordlist] = useState('')
   const [runNuclei, setRunNuclei] = useState(true)
+  const [runKatana, setRunKatana] = useState(true)
+  const [runWapiti, setRunWapiti] = useState(false)
+  const [runWhatweb, setRunWhatweb] = useState(false)
+  const [runNikto, setRunNikto] = useState(false)
+  const [runOffatSpec, setRunOffatSpec] = useState(true)
   const [runDnsTls, setRunDnsTls] = useState(true)
+
+  // OFFAT
+  const [offatTarget, setOffatTarget] = useState('http://127.0.0.1:8080')
+  const [offatSpecUrl, setOffatSpecUrl] = useState('http://127.0.0.1:8080/openapi.json')
+  const [offatSpecJson, setOffatSpecJson] = useState('')
+  const [offatSourceDir, setOffatSourceDir] = useState('')
+  const [offatApproveLive, setOffatApproveLive] = useState(false)
+
+  // Wapiti standalone
+  const [wapitiTarget, setWapitiTarget] = useState('http://127.0.0.1:8080')
+  const [wapitiModules, setWapitiModules] = useState('http_headers,cookieflags,csp,htaccess,backup')
+  const [wapitiApproveIntrusive, setWapitiApproveIntrusive] = useState(false)
+
+  // Katana standalone
+  const [katanaTarget, setKatanaTarget] = useState('http://127.0.0.1:8080')
+  const [katanaDepth, setKatanaDepth] = useState(2)
   const [err, setErr] = useState('')
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Web Application Security Assessment</h1>
+          <h1 className="text-xl font-semibold text-zinc-100">Web, API &amp; Crawler Security Assessment</h1>
           <p className="text-xs text-zinc-400">
-            HTTP/HTTPS reconnaissance, TLS &amp; security headers, CMS passive hygiene, safe Nuclei tags, and PathPlunderer directory discovery.
+            6-stage pipeline: `httpx` probing, safe `Nuclei`, `PathPlunderer` (`common.txt`), `Katana` JS crawl, `Wapiti` safe modules, and `OWASP OFFAT` API analysis.
           </p>
         </div>
         <ProjectProfileToolbar
@@ -40,90 +64,218 @@ export function WebAssessmentPage({
         />
       </div>
 
-      <PreScanChecklistPanel show={showChecklist} filterIds={['web_tls_assessor', 'pathplunderer_dir', 'nuclei_safe']} />
+      <PreScanChecklistPanel
+        show={showChecklist}
+        filterIds={['web_tls_assessor', 'pathplunderer_dir', 'nuclei_safe', 'katana_crawl', 'offat_spec', 'wapiti_safe']}
+        onOpenHelp={onOpenHelp}
+      />
+
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'mode3' as const, label: 'Mode 3: Full Web Pipeline', icon: Globe },
+          { id: 'offat' as const, label: 'OWASP OFFAT (API Security)', icon: Bug },
+          { id: 'wapiti' as const, label: 'Wapiti Web Scanner', icon: Search },
+          { id: 'katana' as const, label: 'Katana Web & JS Crawler', icon: Globe },
+        ].map((tab) => {
+          const Icon = tab.icon
+          return (
+            <button
+              key={tab.id}
+              onClick={() => {
+                setSubTab(tab.id)
+                setErr('')
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded text-xs font-medium border transition ${
+                subTab === tab.id ? 'bg-cyan-950/50 border-cyan-500 text-cyan-300' : 'bg-[#0A0A0A] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" /> {tab.label}
+            </button>
+          )
+        })}
+        {onOpenHelp && (
+          <div className="flex flex-wrap gap-1 ml-auto">
+            {['pathplunderer', 'nuclei', 'katana', 'wapiti', 'offat', 'httpx', 'whatweb', 'nikto'].map((tn) => (
+              <button
+                key={tn}
+                onClick={() => onOpenHelp(tn)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0A0A0A] border border-zinc-800 text-[11px] text-cyan-300 hover:border-cyan-600"
+              >
+                <HelpCircle className="w-3 h-3" /> {tn}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
 
-      <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
-        <div className="flex items-center gap-2">
-          <Globe className="w-4 h-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-zinc-100">Mode 3: Web Application Targets (Domains / HTTP / HTTPS / Custom Ports)</h2>
-        </div>
-        <textarea
-          rows={4}
-          value={urlsInput}
-          onChange={(e) => setUrlsInput(e.target.value)}
-          placeholder={'http://127.0.0.1:8080\nhttps://app.example.com'}
-          className="w-full p-3 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100 focus:border-cyan-500 outline-none"
-        />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label className="block text-zinc-400 mb-1">Directory Discovery Order</label>
-            <select value={dirToolPref} onChange={(e) => setDirToolPref(e.target.value)} className="w-full p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100">
-              <option value="auto">Auto (PathPlunderer → Gobuster → Feroxbuster → Built-in)</option>
-              <option value="pathplunderer">Bundled PathPlunderer v4.3 (-m dir safe)</option>
-              <option value="gobuster">Gobuster</option>
-              <option value="feroxbuster">Feroxbuster</option>
-              <option value="builtin">Built-in Rate-Governed Scanner</option>
-            </select>
+      {subTab === 'mode3' && (
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-emerald-400" />
+            <h2 className="text-sm font-semibold text-zinc-100">Mode 3: Web Application Targets (Domains / HTTP / HTTPS / Custom Ports)</h2>
           </div>
-          <div>
-            <label className="block text-zinc-400 mb-1">Optional Burp Suite Proxy</label>
-            <input value={burpProxy} onChange={(e) => setBurpProxy(e.target.value)} placeholder="http://127.0.0.1:8080" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+          <textarea
+            rows={4}
+            value={urlsInput}
+            onChange={(e) => setUrlsInput(e.target.value)}
+            placeholder={'http://127.0.0.1:8080\nhttps://app.example.com'}
+            className="w-full p-3 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100 focus:border-cyan-500 outline-none"
+          />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-zinc-400 mb-1">Directory Discovery Order</label>
+              <select value={dirToolPref} onChange={(e) => setDirToolPref(e.target.value)} className="w-full p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100">
+                <option value="auto">Auto (PathPlunderer → Gobuster → Feroxbuster → Built-in)</option>
+                <option value="pathplunderer">Bundled PathPlunderer v4.3 (-m dir safe)</option>
+                <option value="gobuster">Gobuster</option>
+                <option value="feroxbuster">Feroxbuster</option>
+                <option value="builtin">Built-in Rate-Governed Scanner</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Burp Proxy Override (Uses Burp Switch by Default)</label>
+              <input value={burpProxy} onChange={(e) => setBurpProxy(e.target.value)} placeholder="Leave blank to use Burp page toggle" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Custom Wordlist Path (Defaults to common.txt)</label>
+              <input value={customWordlist} onChange={(e) => setCustomWordlist(e.target.value)} placeholder="Defaults to PathPlunderer common.txt" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            </div>
           </div>
-          <div>
-            <label className="block text-zinc-400 mb-1">Custom Wordlist Path (Defaults to common.txt)</label>
-            <input value={customWordlist} onChange={(e) => setCustomWordlist(e.target.value)} placeholder="Defaults to PathPlunderer common.txt" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runNuclei} onChange={(e) => setRunNuclei(e.target.checked)} className="accent-cyan-500" />
+              Stage 2: Nuclei safe tags
+            </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runKatana} onChange={(e) => setRunKatana(e.target.checked)} className="accent-cyan-500" />
+              Stage 4: Katana Web/JS crawl
+            </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runOffatSpec} onChange={(e) => setRunOffatSpec(e.target.checked)} className="accent-cyan-500" />
+              Stage 5: OFFAT OpenAPI spec check
+            </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runWapiti} onChange={(e) => setRunWapiti(e.target.checked)} className="accent-cyan-500" />
+              Stage 5: Wapiti safe profile
+            </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runWhatweb} onChange={(e) => setRunWhatweb(e.target.checked)} className="accent-cyan-500" />
+              WhatWeb (-a 1 fingerprint)
+            </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runNikto} onChange={(e) => setRunNikto(e.target.checked)} className="accent-cyan-500" />
+              Nikto (Tuning 12 safe check)
+            </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runDnsTls} onChange={(e) => setRunDnsTls(e.target.checked)} className="accent-cyan-500" />
+              Include DNS/TLS posture
+            </label>
+          </div>
+          {urlValidation && (
+            <div className="p-3 rounded bg-[#050505] border border-zinc-800 space-y-1">
+              <div className="text-emerald-400">Valid URLs: {JSON.stringify(urlValidation.valid_urls)}</div>
+              {Boolean(urlValidation.requires_confirmation) && (
+                <label className="flex items-center gap-2 text-amber-300">
+                  <input type="checkbox" checked={confirmInvalidUrl} onChange={(e) => setConfirmInvalidUrl(e.target.checked)} />
+                  Confirm ignoring invalid/out-of-scope entries
+                </label>
+              )}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={async () => {
+                setErr('')
+                try {
+                  setUrlValidation(await api.validateUrls(selectedProjectId, urlsInput))
+                } catch (e) {
+                  setErr((e as Error).message)
+                }
+              }}
+              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-700 text-zinc-200"
+            >
+              Validate URLs
+            </button>
+            <button
+              onClick={async () => {
+                setErr('')
+                try {
+                  await api.launchMode3({
+                    project_id: selectedProjectId,
+                    raw_urls: urlsInput,
+                    confirm_ignore_invalid: confirmInvalidUrl,
+                    dir_tool_preference: dirToolPref,
+                    burp_proxy_url: burpProxy,
+                    custom_wordlist: customWordlist || null,
+                    run_nuclei: runNuclei,
+                    run_katana: runKatana,
+                    run_wapiti: runWapiti,
+                    run_whatweb: runWhatweb,
+                    run_nikto: runNikto,
+                    run_offat_spec: runOffatSpec,
+                    run_dns_tls_audit: runDnsTls,
+                  })
+                  onLaunched()
+                } catch (e) {
+                  setErr((e as Error).message)
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+            >
+              <Play className="w-3.5 h-3.5" /> Start Web Assessment
+            </button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-4">
-          <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
-            <input type="checkbox" checked={runNuclei} onChange={(e) => setRunNuclei(e.target.checked)} className="accent-cyan-500" />
-            Run safe Nuclei templates (`misconfig`, `exposure`, `ssl`, `tls`, `tech`)
-          </label>
-          <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
-            <input type="checkbox" checked={runDnsTls} onChange={(e) => setRunDnsTls(e.target.checked)} className="accent-cyan-500" />
-            Include DNS/TLS posture checks
-          </label>
-        </div>
-        {urlValidation && (
-          <div className="p-3 rounded bg-[#050505] border border-zinc-800 space-y-1">
-            <div className="text-emerald-400">Valid URLs: {JSON.stringify(urlValidation.valid_urls)}</div>
-            {Boolean(urlValidation.requires_confirmation) && (
-              <label className="flex items-center gap-2 text-amber-300">
-                <input type="checkbox" checked={confirmInvalidUrl} onChange={(e) => setConfirmInvalidUrl(e.target.checked)} />
-                Confirm ignoring invalid/out-of-scope entries
-              </label>
+      )}
+
+      {subTab === 'offat' && (
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">OWASP OFFAT API Security Assessment</h2>
+              <p className="text-zinc-400">Performs offline OpenAPI/Swagger specification analysis and optional source-route mapping; live testing requires explicit confirmation.</p>
+            </div>
+            {onOpenHelp && (
+              <button onClick={() => onOpenHelp('offat')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#101010] border border-zinc-700 text-cyan-300">
+                <HelpCircle className="w-3.5 h-3.5" /> OFFAT Help
+              </button>
             )}
           </div>
-        )}
-        <div className="flex gap-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-zinc-400 mb-1">API Server Target URL</label>
+              <input value={offatTarget} onChange={(e) => setOffatTarget(e.target.value)} className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">OpenAPI / Swagger Spec URL</label>
+              <input value={offatSpecUrl} onChange={(e) => setOffatSpecUrl(e.target.value)} className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-zinc-400 mb-1">Local Source Directory for Static Route Inventory (Optional)</label>
+            <input value={offatSourceDir} onChange={(e) => setOffatSourceDir(e.target.value)} placeholder="Optional path to FastAPI/Express source tree" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+          </div>
+          <div>
+            <label className="block text-zinc-400 mb-1">Or Paste OpenAPI JSON Spec Directly (Offline Mode)</label>
+            <textarea rows={3} value={offatSpecJson} onChange={(e) => setOffatSpecJson(e.target.value)} placeholder='{"openapi":"3.0.0","paths":{"/users":{"get":{}}}}' className="w-full p-2.5 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+          </div>
+          <label className="flex items-center gap-2 text-amber-300 cursor-pointer">
+            <input type="checkbox" checked={offatApproveLive} onChange={(e) => setOffatApproveLive(e.target.checked)} className="accent-amber-500" />
+            Approve active live OFFAT HTTP API probing against authorized target (unchecked = spec/source-only static audit)
+          </label>
           <button
             onClick={async () => {
               setErr('')
               try {
-                setUrlValidation(await api.validateUrls(selectedProjectId, urlsInput))
-              } catch (e) {
-                setErr((e as Error).message)
-              }
-            }}
-            className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-700 text-zinc-200"
-          >
-            Validate URLs
-          </button>
-          <button
-            onClick={async () => {
-              setErr('')
-              try {
-                await api.launchMode3({
+                await api.launchOffat({
                   project_id: selectedProjectId,
-                  raw_urls: urlsInput,
-                  confirm_ignore_invalid: confirmInvalidUrl,
-                  dir_tool_preference: dirToolPref,
-                  burp_proxy_url: burpProxy,
-                  custom_wordlist: customWordlist || null,
-                  run_nuclei: runNuclei,
-                  run_dns_tls_audit: runDnsTls,
+                  target_url: offatTarget,
+                  spec_url: offatSpecJson.trim() ? '' : offatSpecUrl,
+                  openapi_spec_json: offatSpecJson,
+                  source_dir: offatSourceDir,
+                  explicit_live_approval: offatApproveLive,
                 })
                 onLaunched()
               } catch (e) {
@@ -132,12 +284,101 @@ export function WebAssessmentPage({
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
           >
-            <Play className="w-3.5 h-3.5" /> Start Web Assessment
+            <Play className="w-3.5 h-3.5" /> Run OFFAT Assessment
           </button>
         </div>
-      </div>
+      )}
 
-      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="pathplunderer" defaultTarget="http://127.0.0.1:8080" />
+      {subTab === 'wapiti' && (
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">Wapiti Modular Web Scanner</h2>
+              <p className="text-zinc-400">Safe modules (`http_headers`, `cookieflags`, `csp`, `htaccess`, `backup`, `redirect`, `ssl`) run cleanly; intrusive modules (`xss`, `sql`, `file`, `ssrf`) require explicit approval.</p>
+            </div>
+            {onOpenHelp && (
+              <button onClick={() => onOpenHelp('wapiti')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#101010] border border-zinc-700 text-cyan-300">
+                <HelpCircle className="w-3.5 h-3.5" /> Wapiti Help
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-zinc-400 mb-1">Authorized URL</label>
+              <input value={wapitiTarget} onChange={(e) => setWapitiTarget(e.target.value)} className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Modules (Comma-Separated)</label>
+              <input value={wapitiModules} onChange={(e) => setWapitiModules(e.target.value)} className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-amber-300 cursor-pointer">
+            <input type="checkbox" checked={wapitiApproveIntrusive} onChange={(e) => setWapitiApproveIntrusive(e.target.checked)} className="accent-amber-500" />
+            Explicitly approve state-testing modules (`xss`, `sql`, `file`, `ssrf`, `csrf`)
+          </label>
+          <button
+            onClick={async () => {
+              setErr('')
+              try {
+                await api.launchWapiti({
+                  project_id: selectedProjectId,
+                  target_url: wapitiTarget,
+                  modules: wapitiModules.split(',').map((s) => s.trim()).filter(Boolean),
+                  approve_intrusive_modules: wapitiApproveIntrusive,
+                })
+                onLaunched()
+              } catch (e) {
+                setErr((e as Error).message)
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+          >
+            <Play className="w-3.5 h-3.5" /> Run Wapiti Scan
+          </button>
+        </div>
+      )}
+
+      {subTab === 'katana' && (
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">Katana Scope-Locked Web &amp; JS Endpoint Crawler</h2>
+              <p className="text-zinc-400">Extracts endpoints, JavaScript API routes, forms, OpenAPI specs, WebSockets, robots.txt, and sitemap.xml strictly inside target host scope (`-fs fqdn`).</p>
+            </div>
+            {onOpenHelp && (
+              <button onClick={() => onOpenHelp('katana')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#101010] border border-zinc-700 text-cyan-300">
+                <HelpCircle className="w-3.5 h-3.5" /> Katana Help
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-zinc-400 mb-1">Authorized Start URL</label>
+              <input value={katanaTarget} onChange={(e) => setKatanaTarget(e.target.value)} className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Crawl Depth (1–4): {katanaDepth}</label>
+              <input type="range" min={1} max={4} value={katanaDepth} onChange={(e) => setKatanaDepth(Number(e.target.value))} className="w-full accent-cyan-500" />
+            </div>
+          </div>
+          <button
+            onClick={async () => {
+              setErr('')
+              try {
+                await api.launchKatana({ project_id: selectedProjectId, target_url: katanaTarget, depth: katanaDepth, rate_limit_rps: 2.0 })
+                onLaunched()
+              } catch (e) {
+                setErr((e as Error).message)
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+          >
+            <Play className="w-3.5 h-3.5" /> Start Katana Crawl
+          </button>
+        </div>
+      )}
+
+      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="pathplunderer" defaultTarget="http://127.0.0.1:8080" onOpenHelp={onOpenHelp} />
     </div>
   )
 }

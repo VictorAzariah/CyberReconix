@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.0 (2026-12-11)
+
+### Added & Fixed
+- **Tool Help & Documentation Menu (36 Tools)**: Global `? Help` triggers across all pages + dedicated `Tool Help & Docs` terminal page querying real installed `--help` / `-h` / subcommand usage (`ToolHelpService`) over local host, Kali WSL, and Burp installation metadata with SQLite caching (`tool_help_cache`), search, copy, refresh, and graceful missing-tool fallback docs.
+- **Expanded Web, API & Network Toolkit**: Integrated **OWASP OFFAT** (`0.19.4` — static OpenAPI v2/v3 analysis, repository route extraction, approval-gated live API audit), **Wapiti** (`3.3.6` — strict impact-classified safe vs approval-gated vs forbidden modules), **Katana** (`1.9.0` — `-fs fqdn` origin-locked JSONL parser + built-in JS/Swagger/WebSocket crawler fallback), **httpx** (`1.13.1` / `httpx-toolkit`), **WhatWeb** (`0.6.4`), **Nikto** (`2.6.1`), **testssl.sh** (`3.2.4`), **sslscan** (`2.1.5`), **ssh-audit** (`3.9.0`), **dnsx** (`1.3.1`), **Subfinder** (`2.17.0`), **Enum4linux-ng** (`1.3.10`), **smbclient** / **rpcclient**, **ldapsearch**, **snmpwalk**, **showmount**, and **rpcinfo**.
+- **Optional Switchable Burp Suite Integration**: Dedicated Burp Suite view & REST endpoints (`/api/burp/*`) with independent enable/disable toggle, `127.0.0.1:8080` dedicated proxy routing, local Burp Desktop auto-detection, custom Burp CA verification, loopback REST `v0.1` issue correlation with deduplication, encrypted API key storage in `SecretVault`, and Overview status card.
+- **All-Port Web Detection & 6-Stage Auto Pipeline**: Examines every discovered open TCP port for HTTP/HTTPS across standard and non-standard ports, stores results in `discovered_ports` with filter views (`All`, `Web`, `Unidentified/Pending`, `Errors`, `Manually Verified`) + manual verification trigger (`/verify-web`), and automatically feeds every confirmed web service into the 6-stage pipeline (`httpx` → safe `Nuclei` → `PathPlunderer common.txt` w/ `Gobuster`/`Feroxbuster` fallback → `Katana` → optional web checks → Consolidation).
+- **Deep Non-Destructive Network Protocol Auditing**: Added `network_probes.py` covering 20 protocol suites (`SSH`, `FTP`, `LDAP/LDAPS`, `SMB2`, explicit-only `SNMP`, `RDP X.224 NLA`, `Telnet`, `VNC RFB`, `MySQL`, `PostgreSQL`, `MSSQL`, `Redis`, `Memcached`, `MongoDB`, `SMTP`, `IMAP/POP3`, `MQTT`, `AMQP`, `SIP`, and `Docker/Kubernetes/Elasticsearch/WinRM` HTTP APIs) on any non-standard port.
+- **Cross-Platform & Container Bug Fixes**:
+  - Fixed `docker_service.py` `404 No such image` crash on rebuilt containers inside `/api/docker/status` (`8/8` containers healthy).
+  - Fixed Linux Python virtualenv symlink resolution (`Path(sys.executable).parent`) across `tool_manager.py`, `offat_adapter.py`, and `wapiti_adapter.py`.
+  - Fixed ProjectDiscovery `httpx-toolkit` vs Python `httpx` CLI shadowing in `web_tools.py` & `tool_registry.py`.
+  - Fixed `extract_clean_version` ASCII-banner skipping (`base.py`), `nuclei_adapter.py` `-duc` offline template check, Gobuster `3.8.2` output leading-slash parsing (`path_discovery.py`), MySQL HandshakeV10 capability bit offset (`network_probes.py`), and Katana origin `host:port` isolation (`katana_adapter.py`).
+  - Expanded `docker/Dockerfile.worker-network`, `docker/Dockerfile.worker-web` (SHA-256 checksum-verified upstream binaries), and `scripts/setup_kali_wsl.sh`.
+
 ## v1.0.0 (2026-12-11)
 
 ### Added & Upgraded

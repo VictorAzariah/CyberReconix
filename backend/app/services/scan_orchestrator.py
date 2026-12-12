@@ -7,12 +7,15 @@ Network Service Misconfiguration Assessment, Subdomain/DNS, Cloud/Trivy,
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from app.adapters.additional_tools import _find, run_httpx_probe, run_nikto_safe, run_whatweb_fingerprint
 from app.adapters.base import ExecutionResult
 from app.adapters.endpoint_galaxy import EndpointGalaxyAdapter
+from app.adapters.katana_adapter import KatanaAdapter
 from app.adapters.nmap_adapter import (
     NmapAdapter,
     NmapHostResult,
@@ -22,9 +25,12 @@ from app.adapters.nmap_adapter import (
     build_udp_important_command,
 )
 from app.adapters.nuclei_adapter import NucleiAdapter
+from app.adapters.offat_adapter import OffatAdapter, scan_source_routes_static
 from app.adapters.path_discovery import DirectoryDiscoveryService
+from app.adapters.wapiti_adapter import WapitiAdapter
+from app.adapters.web_tools import find_httpx_bin
 from app.config import REDIS_URL, detect_subdomain_wordlist
-from app.core.database import Database, utcnow_iso
+from app.core.database import Database, row_to_dict, utcnow_iso
 from app.core.rate_limiter import HostRateGovernor
 from app.core.scope_engine import ScopeEngine
 from app.core.task_engine import TaskContext, TaskEngine
@@ -32,12 +38,15 @@ from app.models.schemas import (
     AuthPostureRequest,
     BruteForceModuleRequest,
     CloudScanRequest,
+    KatanaCrawlRequest,
     Mode1ScanRequest,
     Mode2ScanRequest,
     Mode3ScanRequest,
     NetworkAuditRequest,
+    OffatScanRequest,
     RedTeamReconRequest,
     SubdomainScanRequest,
+    WapitiScanRequest,
 )
 from app.services.auth_posture import AuthPostureService
 from app.services.cloud_assessor import CloudAssessor
@@ -60,6 +69,7 @@ class ScanOrchestrator:
         task_engine: TaskEngine,
         findings_service: FindingsService,
         asset_repo: AssetRepository,
+        burp_service: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.scope_engine = scope_engine
@@ -67,6 +77,7 @@ class ScanOrchestrator:
         self.task_engine = task_engine
         self.findings = findings_service
         self.assets = asset_repo
+        self.burp = burp_service
         self.web_assessor = WebAssessor(rate_governor)
         self.dir_service = DirectoryDiscoveryService(rate_governor)
         self.cloud_assessor = CloudAssessor(scope_engine, rate_governor)
@@ -211,6 +222,11 @@ class ScanOrchestrator:
         port: Optional[int] = None,
         run_dir: bool = True,
         run_nuclei: bool = True,
+        run_katana: bool = True,
+        run_wapiti: bool = False,
+        run_whatweb: bool = False,
+        run_nikto: bool = False,
+        run_offat_spec: bool = True,
         run_auth: bool = True,
         dir_pref: str = "auto",
         custom_wordlist: Optional[str] = None,
@@ -237,9 +253,38 @@ class ScanOrchestrator:
             self.assets.add_edge(project_id, parent_asset_id, web_asset_id, "serves_web_app")
 
         findings_created = 0
-        ctx.update(phase="web_config_tls_assessment", status="running")
-        eff_proxy = proxy_url or str(self._get_global_settings().get("burp_proxy_url") or "")
+        custom_paths = self._get_custom_tool_paths()
+        tool_states = self.db.get_tool_states()
+        def _is_enabled(tname: str) -> bool:
+            return bool((tool_states.get(tname) or {}).get("enabled", True))
+
+        eff_proxy = (
+            proxy_url
+            or (self.burp.get_active_proxy_url() if self.burp else "")
+            or str(self._get_global_settings().get("burp_proxy_url") or "")
+        )
+
+        # Stage 1: HTTP Probing (External httpx binary if present + Built-in HTTP/TLS Auditor)
+        ctx.update(phase="stage1_http_probing", status="running", tool="httpx + web_assessor")
+        httpx_tech: List[str] = []
+        httpx_bin = find_httpx_bin(custom_paths.get("httpx"))
+        if httpx_bin and _is_enabled("httpx"):
+            t0 = time.monotonic()
+            try:
+                hx_res, hx_recs = await run_httpx_probe(ctx, httpx_bin, url, proxy_url=eff_proxy)
+                self.db.record_tool_execution("httpx", status="completed" if hx_res.exit_code == 0 else "failed", error=hx_res.stderr[:200], duration_sec=time.monotonic() - t0)
+                if hx_recs:
+                    httpx_tech = hx_recs[0].get("technologies") or []
+                self._record_evidence(
+                    project_id=project_id, task_id=ctx.task_id, artifact_type="httpx_jsonl",
+                    tool="httpx", tool_version=hx_res.tool_version, target=url,
+                    executed_command=hx_res.command_str, summary=f"Records={len(hx_recs)}, tech={', '.join(httpx_tech[:6])}",
+                )
+            except Exception as exc:
+                self.db.record_tool_execution("httpx", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
+
         web_res = await self.web_assessor.assess_web_target(ctx, url, proxy_url=eff_proxy)
+        all_tech = sorted(set((web_res.get("technologies") or []) + httpx_tech))
         for f in web_res["findings"]:
             self.findings.upsert_finding(
                 project_id=project_id,
@@ -257,7 +302,7 @@ class ScanOrchestrator:
                 affected_endpoint=f["affected_endpoint"],
                 detection_tool="cyberreconix_web_assessor",
                 tool_version="1.0",
-                assessment_method="Protocol-aware HTTP/TLS, Headers, Methods, CORS & CMS Hygiene Audit",
+                assessment_method="Stage 1 HTTP/TLS, Headers, Methods, CORS & CMS Hygiene Audit",
                 recommended_fix=f["recommended_fix"],
                 assessment_run_id=run_id,
             )
@@ -268,7 +313,7 @@ class ScanOrchestrator:
             asset_type="web_app",
             value=url,
             url=url,
-            metadata={"technologies": web_res["technologies"], "tls": web_res["tls"], "status_code": web_res["status_code"]},
+            metadata={"technologies": all_tech, "tls": web_res["tls"], "status_code": web_res["status_code"]},
         )
 
         if run_auth and "auth_posture" in self.scope_engine.get_scope(project_id).permitted_categories:
@@ -298,44 +343,57 @@ class ScanOrchestrator:
                 )
                 findings_created += 1
 
-        custom_paths = self._get_custom_tool_paths()
-        if run_nuclei:
+        # Stage 2: Safe Nuclei Assessment
+        if run_nuclei and _is_enabled("nuclei"):
             await ctx.checkpoint()
             nuclei = NucleiAdapter(custom_paths.get("nuclei"))
             if nuclei.is_available():
-                ctx.update(phase="nuclei_safe_scan", tool="nuclei")
-                res, n_findings = await nuclei.scan_target(ctx, url, rate_limit_rps=1.0)
-                for nf in n_findings:
-                    self.findings.upsert_finding(
-                        project_id=project_id,
-                        asset=url,
-                        ip_address=ip_address,
-                        domain=domain,
-                        port=port,
-                        service="http/https",
-                        title=nf.name,
-                        description=nf.description or f"Nuclei safe template detection ({nf.template_id})",
-                        severity=nf.severity,
-                        confidence="medium",
-                        cve=nf.cve,
-                        cwe=nf.cwe,
-                        evidence=f"Template: {nf.template_id} | Matched: {nf.matched_at}",
-                        affected_endpoint=nf.matched_at or url,
-                        detection_tool="nuclei",
-                        tool_version=res.tool_version,
-                        assessment_method=res.command_str,
-                        recommended_fix="Review template exposure details and apply configuration hardening.",
-                        references=nf.reference,
-                        assessment_run_id=run_id,
+                ctx.update(phase="stage2_nuclei_safe_scan", tool="nuclei")
+                t0 = time.monotonic()
+                try:
+                    res, n_findings = await nuclei.scan_target(ctx, url, rate_limit_rps=1.0)
+                    self.db.record_tool_execution("nuclei", status="completed" if res.exit_code == 0 else "failed", error=res.stderr[:200], duration_sec=time.monotonic() - t0)
+                    self._record_evidence(
+                        project_id=project_id, task_id=ctx.task_id, artifact_type="nuclei_jsonl",
+                        tool="nuclei", tool_version=res.tool_version, target=url,
+                        executed_command=res.command_str, summary=f"Findings={len(n_findings)}, exit={res.exit_code}",
                     )
-                    findings_created += 1
+                    for nf in n_findings:
+                        self.findings.upsert_finding(
+                            project_id=project_id,
+                            asset=url,
+                            ip_address=ip_address,
+                            domain=domain,
+                            port=port,
+                            service="http/https",
+                            title=nf.name,
+                            description=nf.description or f"Nuclei safe template detection ({nf.template_id})",
+                            severity=nf.severity,
+                            confidence="medium",
+                            cve=nf.cve,
+                            cwe=nf.cwe,
+                            evidence=f"Template: {nf.template_id} | Matched: {nf.matched_at}",
+                            affected_endpoint=nf.matched_at or url,
+                            detection_tool="nuclei",
+                            tool_version=res.tool_version,
+                            assessment_method=res.command_str,
+                            recommended_fix="Review template exposure details and apply configuration hardening.",
+                            references=nf.reference,
+                            assessment_run_id=run_id,
+                        )
+                        findings_created += 1
+                except Exception as exc:
+                    self.db.record_tool_execution("nuclei", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
+                    ctx.log(f"Nuclei stage encountered an error ({exc}); continuing remaining web pipeline stages.", level="WARN")
             else:
                 ctx.log("Nuclei binary not installed; built-in safe HTTP/TLS checks completed.", level="INFO")
 
+        # Stage 3: Directory Discovery (PathPlunderer common.txt -> Gobuster -> Feroxbuster -> Built-in)
         dir_summary: Dict[str, Any] = {}
         if run_dir and self.scope_engine.check_target(project_id, url, "directory_discovery").allowed:
             await ctx.checkpoint()
-            ctx.update(phase="directory_discovery")
+            ctx.update(phase="stage3_pathplunderer_discovery", tool="pathplunderer")
+            t0 = time.monotonic()
             dir_summary = await self.dir_service.discover(
                 ctx,
                 url,
@@ -345,6 +403,8 @@ class ScanOrchestrator:
                 proxy_url=eff_proxy,
                 custom_paths=custom_paths,
             )
+            used = str(dir_summary.get("tool_used") or "pathplunderer")
+            self.db.record_tool_execution(used, status="completed", duration_sec=time.monotonic() - t0)
             eps = dir_summary.get("endpoints") or []
             ctx.update(urls_discovered=len(eps))
             for ep in eps:
@@ -370,15 +430,145 @@ class ScanOrchestrator:
                     )
                     findings_created += 1
 
+        # Stage 4: Katana Scope-Locked Web & JS Endpoint Crawling
+        crawl_res: Dict[str, Any] = {}
+        if run_katana and _is_enabled("katana"):
+            await ctx.checkpoint()
+            ctx.update(phase="stage4_katana_crawl", tool="katana")
+            katana = KatanaAdapter(custom_paths.get("katana"))
+            t0 = time.monotonic()
+            try:
+                crawl_res = await katana.crawl(
+                    ctx,
+                    self.rate_governor,
+                    url,
+                    depth=2,
+                    rate_limit_rps=min(self.scope_engine.get_scope(project_id).rate_limit_rps, self.rate_governor.global_rps),
+                    proxy_url=eff_proxy,
+                )
+                self.db.record_tool_execution("katana" if crawl_res.get("tool_used") == "katana" else "builtin_crawler", status="completed", duration_sec=time.monotonic() - t0)
+                if crawl_res.get("execution"):
+                    ex = crawl_res["execution"]
+                    self._record_evidence(
+                        project_id=project_id, task_id=ctx.task_id, artifact_type="katana_jsonl",
+                        tool="katana", tool_version=ex.tool_version, target=url,
+                        executed_command=ex.command_str, summary=f"Endpoints={len(crawl_res.get('endpoints') or [])}, JS={len(crawl_res.get('js_files') or [])}",
+                    )
+            except Exception as exc:
+                self.db.record_tool_execution("katana", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
+
+        # Stage 5: Optional Specialized Web Checks (Wapiti / WhatWeb / Nikto / OFFAT Spec Analysis)
+        discovered_specs = list(crawl_res.get("api_specs") or [])
+        for ep_item in (dir_summary.get("endpoints") or []):
+            if any(k in ep_item.path.lower() for k in ("swagger", "openapi", "api-docs")):
+                discovered_specs.append(ep_item.url)
+
+        if run_offat_spec and discovered_specs and _is_enabled("offat"):
+            await ctx.checkpoint()
+            ctx.update(phase="stage5_offat_api_spec", tool="offat")
+            offat = OffatAdapter(custom_paths.get("offat"))
+            for spec_u in sorted(set(discovered_specs))[:3]:
+                if not self.scope_engine.check_target(project_id, spec_u, "web_assessment").allowed:
+                    continue
+                try:
+                    sp_out = await offat.analyze_spec_url_or_dict(spec_url=spec_u, base_url=url, proxy_url=eff_proxy)
+                    for sf in sp_out.get("findings") or []:
+                        self.findings.upsert_finding(
+                            project_id=project_id,
+                            asset=url,
+                            ip_address=ip_address,
+                            domain=domain,
+                            port=port,
+                            service="http/https",
+                            title=sf["title"],
+                            description=sf["description"],
+                            severity=sf["severity"],
+                            confidence=sf["confidence"],
+                            cwe=sf.get("cwe", ""),
+                            owasp_category=sf.get("owasp_category", ""),
+                            evidence=sf["evidence"],
+                            affected_endpoint=sf["affected_endpoint"],
+                            detection_tool=sf.get("detection_tool", "offat_spec_analyzer"),
+                            assessment_method="OWASP OFFAT Static OpenAPI Specification Security Check",
+                            recommended_fix=sf["recommended_fix"],
+                            assessment_run_id=run_id,
+                        )
+                        findings_created += 1
+                except Exception:
+                    pass
+
+        if run_wapiti and _is_enabled("wapiti"):
+            await ctx.checkpoint()
+            wapiti = WapitiAdapter(custom_paths.get("wapiti"))
+            if wapiti.is_available():
+                ctx.update(phase="stage5_wapiti_safe", tool="wapiti")
+                t0 = time.monotonic()
+                try:
+                    w_res, w_findings = await wapiti.scan_target(ctx, url, approve_intrusive=False, proxy_url=eff_proxy)
+                    self.db.record_tool_execution("wapiti", status="completed" if w_res.exit_code == 0 else "failed", error=w_res.stderr[:200], duration_sec=time.monotonic() - t0)
+                    self._record_evidence(
+                        project_id=project_id, task_id=ctx.task_id, artifact_type="wapiti_json",
+                        tool="wapiti", tool_version=w_res.tool_version, target=url,
+                        executed_command=w_res.command_str, summary=f"Findings={len(w_findings)}, exit={w_res.exit_code}",
+                    )
+                    for wf in w_findings:
+                        self.findings.upsert_finding(
+                            project_id=project_id, asset=url, ip_address=ip_address, domain=domain, port=port,
+                            service="http/https", title=wf["title"], description=wf["description"],
+                            severity=wf["severity"], confidence=wf["confidence"], evidence=wf["evidence"],
+                            affected_endpoint=wf["affected_endpoint"], detection_tool="wapiti",
+                            tool_version=w_res.tool_version, assessment_method=w_res.command_str,
+                            recommended_fix=wf["recommended_fix"], references=wf.get("references") or [], assessment_run_id=run_id,
+                        )
+                        findings_created += 1
+                except Exception as exc:
+                    self.db.record_tool_execution("wapiti", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
+
+        if run_whatweb and _is_enabled("whatweb"):
+            ww_bin = _find(["whatweb"], custom_paths.get("whatweb"))
+            if ww_bin:
+                try:
+                    ww_res, ww_tech = await run_whatweb_fingerprint(ctx, ww_bin, url)
+                    self.db.record_tool_execution("whatweb", status="completed" if ww_res.exit_code == 0 else "failed")
+                    all_tech = sorted(set(all_tech + ww_tech))
+                except Exception:
+                    pass
+
+        if run_nikto and _is_enabled("nikto"):
+            nk_bin = _find(["nikto"], custom_paths.get("nikto"))
+            if nk_bin:
+                try:
+                    nk_res, nk_findings = await run_nikto_safe(ctx, nk_bin, url)
+                    self.db.record_tool_execution("nikto", status="completed" if nk_res.exit_code == 0 else "failed")
+                    for nkf in nk_findings:
+                        self.findings.upsert_finding(
+                            project_id=project_id, asset=url, ip_address=ip_address, domain=domain, port=port,
+                            service="http/https", title=nkf["title"], description=nkf["description"],
+                            severity=nkf["severity"], confidence=nkf["confidence"], cwe=nkf.get("cwe", ""),
+                            evidence=nkf["evidence"], affected_endpoint=nkf["affected_endpoint"],
+                            detection_tool="nikto", tool_version=nk_res.tool_version,
+                            assessment_method=nk_res.command_str, recommended_fix=nkf["recommended_fix"], assessment_run_id=run_id,
+                        )
+                        findings_created += 1
+                except Exception:
+                    pass
+
         ctx.update(findings_discovered=findings_created)
         return {
             "url": url,
-            "web": web_res,
+            "web": {**web_res, "technologies": all_tech},
             "directory_discovery": {
                 "tool_used": dir_summary.get("tool_used"),
                 "endpoints_count": len(dir_summary.get("endpoints") or []),
                 "endpoints": [vars(e) for e in (dir_summary.get("endpoints") or [])],
                 "attempts": dir_summary.get("attempts", []),
+            },
+            "katana": {
+                "tool_used": crawl_res.get("tool_used"),
+                "endpoints_count": len(crawl_res.get("endpoints") or []),
+                "api_specs": discovered_specs,
+                "js_files": crawl_res.get("js_files") or [],
+                "websockets": crawl_res.get("websockets") or [],
             },
             "findings_created": findings_created,
         }
@@ -436,6 +626,16 @@ class ScanOrchestrator:
                                 for p in h.ports:
                                     if p.state == "open":
                                         discovered_tcp_ports.append(p.port)
+                                        self.db.upsert_discovered_port(
+                                            project_id=req.project_id,
+                                            assessment_run_id=run_id,
+                                            ip_address=target_ip,
+                                            port=p.port,
+                                            protocol="tcp",
+                                            state="open",
+                                            nmap_service=p.service_name,
+                                            web_status="pending",
+                                        )
                                         self.assets.upsert_asset(
                                             project_id=req.project_id,
                                             asset_type="service",
@@ -483,6 +683,18 @@ class ScanOrchestrator:
                                 for h in svc_hosts:
                                     for p in h.ports:
                                         port_services[p.port] = p.service_name
+                                        svc_ver = f"{p.product} {p.version}".strip()
+                                        self.db.upsert_discovered_port(
+                                            project_id=req.project_id,
+                                            assessment_run_id=run_id,
+                                            ip_address=target_ip,
+                                            port=p.port,
+                                            protocol="tcp",
+                                            state=p.state,
+                                            nmap_service=p.service_name,
+                                            nmap_version=svc_ver,
+                                            web_status="pending",
+                                        )
                                         svc_id = self.assets.upsert_asset(
                                             project_id=req.project_id,
                                             asset_type="service",
@@ -491,7 +703,7 @@ class ScanOrchestrator:
                                             port=p.port,
                                             protocol="tcp",
                                             service_name=p.service_name,
-                                            service_version=f"{p.product} {p.version}".strip(),
+                                            service_version=svc_ver,
                                             discovery_source="nmap_svc",
                                         )
                                         self.assets.add_edge(req.project_id, ip_asset_id, svc_id, "exposes_service")
@@ -527,10 +739,30 @@ class ScanOrchestrator:
                     web_results: List[Dict[str, Any]] = []
                     if req.run_web_discovery and discovered_tcp_ports:
                         ctx.update(phase="phase4_web_service_identification")
+                        eff_proxy = self.burp.get_active_proxy_url() if self.burp else ""
                         for port_num in discovered_tcp_ports:
                             await ctx.checkpoint()
-                            probe = await self.web_assessor.probe_port_for_web(target_ip, port_num, known_service=port_services.get(port_num, ""))
-                            if probe:
+                            known_svc = port_services.get(port_num, "")
+                            probe = await self.web_assessor.probe_port_for_web(
+                                target_ip, port_num, known_service=known_svc, proxy_url=eff_proxy
+                            )
+                            self.db.upsert_discovered_port(
+                                project_id=req.project_id,
+                                assessment_run_id=run_id,
+                                ip_address=target_ip,
+                                port=port_num,
+                                protocol="tcp",
+                                state="open",
+                                nmap_service=known_svc,
+                                web_status=probe.get("web_status", "pending"),
+                                web_scheme=probe.get("scheme", ""),
+                                web_url=probe.get("url", ""),
+                                web_server=probe.get("server", ""),
+                                web_title=probe.get("title", ""),
+                                web_confidence=probe.get("confidence", "low"),
+                                error_detail=probe.get("error", ""),
+                            )
+                            if probe.get("is_web"):
                                 wr = await self._run_web_sequence(
                                     ctx,
                                     req.project_id,
@@ -540,7 +772,10 @@ class ScanOrchestrator:
                                     port=port_num,
                                     run_dir=req.run_dir_discovery,
                                     run_nuclei=req.run_nuclei,
+                                    run_katana=req.run_katana,
+                                    run_wapiti=req.run_wapiti,
                                     custom_wordlist=req.custom_wordlist,
+                                    proxy_url=eff_proxy,
                                     parent_asset_id=ip_asset_id,
                                 )
                                 web_results.append(wr)
@@ -598,6 +833,15 @@ class ScanOrchestrator:
                     )
                     port_services: Dict[int, str] = {}
                     for p in ports:
+                        self.db.upsert_discovered_port(
+                            project_id=req.project_id,
+                            assessment_run_id=run_id,
+                            ip_address=target_ip,
+                            port=p,
+                            protocol="tcp",
+                            state="open",
+                            web_status="pending",
+                        )
                         svc_id = self.assets.upsert_asset(
                             project_id=req.project_id,
                             asset_type="service",
@@ -619,6 +863,18 @@ class ScanOrchestrator:
                             for h in svc_hosts:
                                 for p in h.ports:
                                     port_services[p.port] = p.service_name
+                                    svc_ver = f"{p.product} {p.version}".strip()
+                                    self.db.upsert_discovered_port(
+                                        project_id=req.project_id,
+                                        assessment_run_id=run_id,
+                                        ip_address=target_ip,
+                                        port=p.port,
+                                        protocol="tcp",
+                                        state=p.state,
+                                        nmap_service=p.service_name,
+                                        nmap_version=svc_ver,
+                                        web_status="pending",
+                                    )
                                     self.assets.upsert_asset(
                                         project_id=req.project_id,
                                         asset_type="service",
@@ -627,7 +883,7 @@ class ScanOrchestrator:
                                         port=p.port,
                                         protocol="tcp",
                                         service_name=p.service_name,
-                                        service_version=f"{p.product} {p.version}".strip(),
+                                        service_version=svc_ver,
                                         discovery_source="nmap_svc",
                                     )
 
@@ -660,10 +916,30 @@ class ScanOrchestrator:
                     web_urls: List[str] = []
                     if req.run_web_discovery:
                         ctx.update(phase="web_service_detection")
+                        eff_proxy = self.burp.get_active_proxy_url() if self.burp else ""
                         for p in ports:
                             await ctx.checkpoint()
-                            probe = await self.web_assessor.probe_port_for_web(target_ip, p, known_service=port_services.get(p, ""))
-                            if probe:
+                            known_svc = port_services.get(p, "")
+                            probe = await self.web_assessor.probe_port_for_web(
+                                target_ip, p, known_service=known_svc, proxy_url=eff_proxy
+                            )
+                            self.db.upsert_discovered_port(
+                                project_id=req.project_id,
+                                assessment_run_id=run_id,
+                                ip_address=target_ip,
+                                port=p,
+                                protocol="tcp",
+                                state="open",
+                                nmap_service=known_svc,
+                                web_status=probe.get("web_status", "pending"),
+                                web_scheme=probe.get("scheme", ""),
+                                web_url=probe.get("url", ""),
+                                web_server=probe.get("server", ""),
+                                web_title=probe.get("title", ""),
+                                web_confidence=probe.get("confidence", "low"),
+                                error_detail=probe.get("error", ""),
+                            )
+                            if probe.get("is_web"):
                                 web_urls.append(probe["url"])
                                 await self._run_web_sequence(
                                     ctx,
@@ -674,7 +950,10 @@ class ScanOrchestrator:
                                     port=p,
                                     run_dir=req.run_dir_discovery,
                                     run_nuclei=req.run_nuclei,
+                                    run_katana=req.run_katana,
+                                    run_wapiti=req.run_wapiti,
                                     custom_wordlist=req.custom_wordlist,
+                                    proxy_url=eff_proxy,
                                     parent_asset_id=ip_asset_id,
                                 )
 
@@ -753,6 +1032,11 @@ class ScanOrchestrator:
                         port=p,
                         run_dir=req.run_dir_discovery,
                         run_nuclei=req.run_nuclei,
+                        run_katana=req.run_katana,
+                        run_wapiti=req.run_wapiti,
+                        run_whatweb=req.run_whatweb,
+                        run_nikto=req.run_nikto,
+                        run_offat_spec=req.run_offat_spec,
                         run_auth=req.run_auth_posture,
                         dir_pref=req.dir_tool_preference,
                         custom_wordlist=req.custom_wordlist,
@@ -1363,3 +1647,227 @@ class ScanOrchestrator:
             scan_config=req.model_dump(),
         )
         return {"run_id": run_id, "task_ids": [tid]}
+
+    # --- OWASP OFFAT API ASSESSMENT ---
+    def launch_offat_assessment(self, req: OffatScanRequest) -> Dict[str, Any]:
+        chk = self.scope_engine.check_target(req.project_id, req.target_url, "web_assessment")
+        if not chk.allowed:
+            raise ValueError(chk.reason)
+
+        run_id = self._create_run(req.project_id, "offat_api", 1, f"OWASP OFFAT API Security Assessment ({req.target_url})")
+
+        async def _runner(ctx: TaskContext) -> Dict[str, Any]:
+            try:
+                offat = OffatAdapter(self._get_custom_tool_paths().get("offat"))
+                eff_proxy = self.burp.get_active_proxy_url() if self.burp else ""
+                spec_dict: Optional[Dict[str, Any]] = None
+                if req.openapi_spec_json.strip():
+                    import json as _json
+                    spec_dict = _json.loads(req.openapi_spec_json)
+                elif req.spec_url.strip():
+                    chk_s = self.scope_engine.check_target(req.project_id, req.spec_url, "web_assessment")
+                    if not chk_s.allowed:
+                        raise ValueError(chk_s.reason)
+                    sp = await offat.analyze_spec_url_or_dict(spec_url=req.spec_url, base_url=req.target_url, proxy_url=eff_proxy)
+                    spec_dict = None
+                    src_info = scan_source_routes_static(req.source_dir) if req.source_dir.strip() else None
+                    findings = list(sp.get("findings") or [])
+                    res_payload: Dict[str, Any] = {"executed_live": False, "spec_analysis": sp, "source_routes": src_info, "findings_created": 0}
+                    if req.explicit_live_approval and offat.is_available():
+                        # Fetch spec dict for live CLI run when approved
+                        import httpx as _hx
+                        async with _hx.AsyncClient(verify=False, timeout=10.0) as _cl:
+                            raw_spec = (await _cl.get(req.spec_url)).json()
+                        live = await offat.run_live_assessment(
+                            ctx, raw_spec, req.target_url, explicit_approval=True, rate_limit_rps=req.rate_limit_rps
+                        )
+                        findings = live["findings"]
+                        res_payload["executed_live"] = live["executed_live"]
+                    for f in findings:
+                        self.findings.upsert_finding(
+                            project_id=req.project_id, asset=req.target_url, title=f["title"],
+                            description=f["description"], severity=f["severity"], confidence=f["confidence"],
+                            cwe=f.get("cwe", ""), owasp_category=f.get("owasp_category", ""),
+                            evidence=f["evidence"], affected_endpoint=f["affected_endpoint"],
+                            detection_tool=f.get("detection_tool", "offat"), assessment_method="OWASP OFFAT API Security Assessment",
+                            recommended_fix=f["recommended_fix"], assessment_run_id=run_id,
+                        )
+                        res_payload["findings_created"] += 1
+                    self._finish_run(req.project_id, run_id, "completed")
+                    return res_payload
+
+                if req.source_dir.strip():
+                    src_info = scan_source_routes_static(req.source_dir)
+                else:
+                    src_info = None
+                out = await offat.run_live_assessment(
+                    ctx,
+                    spec_dict or {"openapi": "3.0.0", "info": {"title": "Target API", "version": "1.0"}, "paths": {}},
+                    req.target_url,
+                    explicit_approval=req.explicit_live_approval,
+                    rate_limit_rps=req.rate_limit_rps,
+                )
+                cnt = 0
+                for f in out["findings"]:
+                    self.findings.upsert_finding(
+                        project_id=req.project_id, asset=req.target_url, title=f["title"],
+                        description=f["description"], severity=f["severity"], confidence=f["confidence"],
+                        cwe=f.get("cwe", ""), owasp_category=f.get("owasp_category", ""),
+                        evidence=f["evidence"], affected_endpoint=f["affected_endpoint"],
+                        detection_tool=f.get("detection_tool", "offat"), assessment_method="OWASP OFFAT API Security Assessment",
+                        recommended_fix=f["recommended_fix"], assessment_run_id=run_id,
+                    )
+                    cnt += 1
+                self.db.record_tool_execution("offat", status="completed")
+                self._finish_run(req.project_id, run_id, "completed")
+                return {**out, "source_routes": src_info, "findings_created": cnt}
+            except Exception as exc:
+                self.db.record_tool_execution("offat", status="failed", error=str(exc))
+                self._finish_run(req.project_id, run_id, "failed")
+                raise
+
+        tid = self.task_engine.submit_task(
+            project_id=req.project_id,
+            mode="offat_api",
+            target=req.target_url,
+            tool="offat",
+            operation="OWASP OFFAT API Security Assessment",
+            runner=_runner,
+            scan_config=req.model_dump(),
+        )
+        return {"run_id": run_id, "task_ids": [tid]}
+
+    # --- WAPITI STANDALONE ASSESSMENT ---
+    def launch_wapiti_scan(self, req: WapitiScanRequest) -> Dict[str, Any]:
+        chk = self.scope_engine.check_target(req.project_id, req.target_url, "web_assessment")
+        if not chk.allowed:
+            raise ValueError(chk.reason)
+        from app.adapters.wapiti_adapter import select_wapiti_modules
+        # Validate module safety synchronously before queueing task
+        select_wapiti_modules(req.modules, approve_intrusive=req.approve_intrusive_modules)
+
+        run_id = self._create_run(req.project_id, "wapiti", 1, f"Wapiti Assessment ({req.target_url})")
+
+        async def _runner(ctx: TaskContext) -> Dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                wapiti = WapitiAdapter(self._get_custom_tool_paths().get("wapiti"))
+                if not wapiti.is_available():
+                    self._finish_run(req.project_id, run_id, "completed")
+                    return {"installed": False, "error": "Wapiti is not installed on this host."}
+                eff_proxy = self.burp.get_active_proxy_url() if self.burp else ""
+                res, w_findings = await wapiti.scan_target(
+                    ctx,
+                    req.target_url,
+                    modules=req.modules,
+                    approve_intrusive=req.approve_intrusive_modules,
+                    proxy_url=eff_proxy,
+                )
+                self.db.record_tool_execution("wapiti", status="completed" if res.exit_code == 0 else "failed", error=res.stderr[:200], duration_sec=time.monotonic() - t0)
+                self._record_evidence(
+                    project_id=req.project_id, task_id=ctx.task_id, artifact_type="wapiti_json",
+                    tool="wapiti", tool_version=res.tool_version, target=req.target_url,
+                    executed_command=res.command_str, summary=f"Findings={len(w_findings)}, exit={res.exit_code}",
+                )
+                for wf in w_findings:
+                    self.findings.upsert_finding(
+                        project_id=req.project_id, asset=req.target_url, title=wf["title"],
+                        description=wf["description"], severity=wf["severity"], confidence=wf["confidence"],
+                        evidence=wf["evidence"], affected_endpoint=wf["affected_endpoint"],
+                        detection_tool="wapiti", tool_version=res.tool_version, assessment_method=res.command_str,
+                        recommended_fix=wf["recommended_fix"], references=wf.get("references") or [], assessment_run_id=run_id,
+                    )
+                self._finish_run(req.project_id, run_id, "completed")
+                return {"installed": True, "findings_created": len(w_findings)}
+            except Exception as exc:
+                self.db.record_tool_execution("wapiti", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
+                self._finish_run(req.project_id, run_id, "failed")
+                raise
+
+        tid = self.task_engine.submit_task(
+            project_id=req.project_id,
+            mode="wapiti",
+            target=req.target_url,
+            tool="wapiti",
+            operation="Wapiti Modular Web Vulnerability Assessment",
+            runner=_runner,
+            scan_config=req.model_dump(),
+        )
+        return {"run_id": run_id, "task_ids": [tid]}
+
+    # --- KATANA STANDALONE CRAWLER ---
+    def launch_katana_crawl(self, req: KatanaCrawlRequest) -> Dict[str, Any]:
+        chk = self.scope_engine.check_target(req.project_id, req.target_url, "web_assessment")
+        if not chk.allowed:
+            raise ValueError(chk.reason)
+        run_id = self._create_run(req.project_id, "katana_crawl", 1, f"Katana Web/JS Endpoint Crawl ({req.target_url})")
+
+        async def _runner(ctx: TaskContext) -> Dict[str, Any]:
+            t0 = time.monotonic()
+            try:
+                katana = KatanaAdapter(self._get_custom_tool_paths().get("katana"))
+                eff_proxy = self.burp.get_active_proxy_url() if self.burp else ""
+                res = await katana.crawl(
+                    ctx, self.rate_governor, req.target_url, depth=req.depth, rate_limit_rps=req.rate_limit_rps, proxy_url=eff_proxy
+                )
+                self.db.record_tool_execution(res.get("tool_used") or "katana", status="completed", duration_sec=time.monotonic() - t0)
+                ctx.update(urls_discovered=len(res.get("endpoints") or []))
+                self._finish_run(req.project_id, run_id, "completed")
+                res_copy = dict(res)
+                res_copy.pop("execution", None)
+                return res_copy
+            except Exception as exc:
+                self.db.record_tool_execution("katana", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
+                self._finish_run(req.project_id, run_id, "failed")
+                raise
+
+        tid = self.task_engine.submit_task(
+            project_id=req.project_id,
+            mode="katana_crawl",
+            target=req.target_url,
+            tool="katana",
+            operation="Katana Scope-Locked Web & JS Endpoint Crawl",
+            runner=_runner,
+            scan_config=req.model_dump(),
+        )
+        return {"run_id": run_id, "task_ids": [tid]}
+
+    def verify_discovered_port_as_web(
+        self,
+        project_id: str,
+        port_id: str,
+        *,
+        is_web: bool = True,
+        scheme: str = "http",
+        run_pipeline: bool = True,
+    ) -> Dict[str, Any]:
+        with self.db.connection() as conn:
+            row = row_to_dict(conn.execute("SELECT * FROM discovered_ports WHERE id = ? AND project_id = ?", (port_id, project_id)).fetchone())
+        if not row:
+            raise ValueError("Discovered port record not found.")
+
+        ip = row["ip_address"]
+        port = int(row["port"])
+        default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+        url = f"{scheme}://{ip}" if default_port else f"{scheme}://{ip}:{port}"
+        self.db.upsert_discovered_port(
+            project_id=project_id,
+            assessment_run_id=row.get("assessment_run_id") or "",
+            ip_address=ip,
+            port=port,
+            protocol=row.get("protocol", "tcp"),
+            state=row.get("state", "open"),
+            nmap_service=row.get("nmap_service", ""),
+            nmap_version=row.get("nmap_version", ""),
+            web_status="yes" if is_web else "no",
+            web_scheme=scheme if is_web else "",
+            web_url=url if is_web else "",
+            web_server=row.get("web_server", "Manual Verification"),
+            web_confidence="high",
+            manual_verified=1,
+            error_detail="",
+        )
+        launched = None
+        if is_web and run_pipeline:
+            launched = self.launch_mode3(Mode3ScanRequest(project_id=project_id, raw_urls=url, run_dir_discovery=True, run_nuclei=True, run_katana=True))
+        return {"port_id": port_id, "web_url": url if is_web else "", "manual_verified": True, "launched_scan": launched}

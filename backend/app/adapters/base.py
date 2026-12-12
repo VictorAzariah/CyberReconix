@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shlex
 import subprocess
 from dataclasses import dataclass, field
@@ -122,18 +123,51 @@ async def run_managed_subprocess(
     )
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_ASCII_BANNER_LINE_RE = re.compile(r"^[_\s/\\|╚╔╗╝═╠╣╦╩╬#*~.=<>-]+$")
+
+
+def extract_clean_version(raw: str) -> str:
+    """Extract the most informative single version line from multi-line / ASCII-banner CLI output."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", raw or "").strip()
+    if not cleaned:
+        return ""
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    usable = [
+        ln
+        for ln in lines
+        if not _ASCII_BANNER_LINE_RE.match(ln)
+        and not ln.lower().startswith(("usage:", "try '", "for more information"))
+        and len(ln) >= 2
+    ]
+    for ln in usable:
+        if re.search(
+            r"(?:current\s+version|engine\s+version|version\s*:?\s*v?|gobuster\s+version|testssl\s+version|nmap\s+version|whatweb\s+version|nikto\s+\d|hydra\s+v|medusa\s+v|net-snmp\s+version)",
+            ln,
+            re.IGNORECASE,
+        ):
+            return ln[:120]
+    for ln in usable:
+        if re.search(r"(?<!\d)v?\d+\.\d+(?:\.\d+)?", ln):
+            return ln[:120]
+    return (usable[0] if usable else lines[0])[:120]
+
+
 async def probe_version(executable: str, args: List[str] | None = None) -> Optional[str]:
     """Safely capture tool version output with short timeout."""
     cmd = [executable] + (args or ["--version"])
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         out, err = await asyncio.wait_for(proc.communicate(), timeout=5.0)
-        text = (out or err).decode("utf-8", errors="replace").strip()
-        first_line = text.splitlines()[0].strip() if text else ""
-        return first_line[:120] if first_line else None
+        out_txt = (out or b"").decode("utf-8", errors="replace").strip()
+        err_txt = (err or b"").decode("utf-8", errors="replace").strip()
+        combined = f"{out_txt}\n{err_txt}".strip()
+        ver = extract_clean_version(combined)
+        return ver if ver else None
     except Exception:
         return None

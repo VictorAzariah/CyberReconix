@@ -1,20 +1,41 @@
-import { useState } from 'react'
-import { Download, Network, Play, Server, ShieldAlert, Upload } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { CheckCircle2, Download, Globe, HelpCircle, Network, Play, RefreshCw, Server, ShieldAlert, Upload } from 'lucide-react'
 import { api } from '../api/client'
 import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
+import type { DiscoveredPortRecord } from '../types'
+
+const SERVICE_CHECKS = [
+  { id: 'ssh', label: 'SSH / SFTP (KEX, ciphers, ssh-audit)' },
+  { id: 'smb', label: 'SMB / NetBIOS (signing, smbclient)' },
+  { id: 'ldap', label: 'LDAP / LDAPS (anon bind, rootDSE)' },
+  { id: 'rdp', label: 'RDP (X.224 NLA enforcement)' },
+  { id: 'winrm', label: 'WinRM (HTTP 5985 exposure)' },
+  { id: 'ftp', label: 'FTP / FTPS (anon, AUTH TLS)' },
+  { id: 'nfs', label: 'NFS / RPC (showmount, rpcinfo)' },
+  { id: 'telnet', label: 'Telnet (cleartext exposure)' },
+  { id: 'vnc', label: 'VNC (RFB SecurityType=None)' },
+  { id: 'databases', label: 'Databases (MySQL/PG/MSSQL/Mongo/Redis/ES/Memcached)' },
+  { id: 'messaging', label: 'Messaging (SMTP/POP3/IMAP/MQTT/AMQP/SIP)' },
+  { id: 'infra_apis', label: 'Container & Infra APIs (Docker/Kubernetes)' },
+  { id: 'tls', label: 'TLS Audit (sslscan / testssl)' },
+  { id: 'snmp', label: 'SNMP (Explicit supplied strings only)' },
+]
 
 export function NetworkAssessmentPage({
   selectedProjectId,
   onSelectProject,
   onLaunched,
+  onOpenHelp,
 }: {
   selectedProjectId: string
   onSelectProject: (id: string) => void
   onLaunched: () => void
+  onOpenHelp?: (tool: string) => void
 }) {
-  const [subTab, setSubTab] = useState<'mode1' | 'mode2' | 'network_audit'>('mode1')
+  const [subTab, setSubTab] = useState<'mode1' | 'mode2' | 'network_audit' | 'web_ports'>('mode1')
   const [showChecklist, setShowChecklist] = useState(true)
   const [err, setErr] = useState('')
+  const [statusMsg, setStatusMsg] = useState('')
 
   // Mode 1
   const [ipsInput, setIpsInput] = useState('')
@@ -24,6 +45,8 @@ export function NetworkAssessmentPage({
   const [ratePps, setRatePps] = useState(10)
   const [ackElevatedRate, setAckElevatedRate] = useState(false)
   const [runUdp, setRunUdp] = useState(true)
+  const [runKatana, setRunKatana] = useState(true)
+  const [runWapiti, setRunWapiti] = useState(false)
 
   // Mode 2
   const [portsInput, setPortsInput] = useState('')
@@ -32,8 +55,26 @@ export function NetworkAssessmentPage({
 
   // Network Audit
   const [netTargets, setNetTargets] = useState('')
-  const [netPorts, setNetPorts] = useState('21,22,80,111,139,161,389,443,445,2049,8080,8443')
+  const [netPorts, setNetPorts] = useState('21,22,23,25,80,110,111,139,143,161,389,443,445,636,1433,1883,2049,2375,3306,3389,5432,5900,5985,6379,8080,8443,9200,11211,27017')
   const [snmpComm, setSnmpComm] = useState('')
+  const [selectedChecks, setSelectedChecks] = useState<string[]>(SERVICE_CHECKS.map((c) => c.id))
+
+  // All-port Web Detection Results Table
+  const [portFilter, setPortFilter] = useState('all')
+  const [portRows, setPortRows] = useState<DiscoveredPortRecord[]>([])
+
+  const loadDiscoveredPorts = async () => {
+    if (!selectedProjectId) return
+    try {
+      setPortRows(await api.listDiscoveredPorts(selectedProjectId, portFilter))
+    } catch {
+      // ignore
+    }
+  }
+
+  useEffect(() => {
+    if (subTab === 'web_ports') loadDiscoveredPorts()
+  }, [subTab, selectedProjectId, portFilter])
 
   const readFileText = (file: File | undefined, setter: (v: string) => void) => {
     if (!file) return
@@ -56,9 +97,9 @@ export function NetworkAssessmentPage({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Network &amp; Port Assessment</h1>
+          <h1 className="text-xl font-semibold text-zinc-100">Network, Deep Service &amp; All-Port Web Discovery</h1>
           <p className="text-xs text-zinc-400">
-            Scope-validated IP enumeration (Nmap Profiles A &amp; B), existing port imports, and non-destructive service posture checks.
+            Scope-validated IP enumeration (Nmap Profiles A &amp; B), 25+ protocol checks, and automatic HTTP/HTTPS detection across every open port.
           </p>
         </div>
         <ProjectProfileToolbar
@@ -73,13 +114,14 @@ export function NetworkAssessmentPage({
         />
       </div>
 
-      <PreScanChecklistPanel show={showChecklist} filterIds={['nmap_tcp', 'network_misconfig', 'web_tls_assessor']} />
+      <PreScanChecklistPanel show={showChecklist} filterIds={['nmap_tcp', 'network_misconfig', 'web_tls_assessor', 'katana_crawl', 'wapiti_safe']} onOpenHelp={onOpenHelp} />
 
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'mode1' as const, label: 'Mode 1: IP Address List', icon: Server },
           { id: 'mode2' as const, label: 'Mode 2: Existing Port List', icon: Network },
-          { id: 'network_audit' as const, label: 'Service Misconfiguration Audit', icon: ShieldAlert },
+          { id: 'network_audit' as const, label: 'Deep Service Posture (25+ Protocols)', icon: ShieldAlert },
+          { id: 'web_ports' as const, label: 'All-Port Web Detection Table', icon: Globe },
         ].map((t) => {
           const Icon = t.icon
           return (
@@ -102,14 +144,22 @@ export function NetworkAssessmentPage({
       </div>
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
+      {statusMsg && <div className="p-3 rounded border border-emerald-700/70 bg-emerald-950/40 text-emerald-300 text-xs">{statusMsg}</div>}
 
       {subTab === 'mode1' && (
         <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100">Mode 1: Authorized IP List (Nmap Profiles A &amp; B)</h2>
+              <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                Mode 1: Authorized IP List (Nmap Profiles A &amp; B)
+                {onOpenHelp && (
+                  <button onClick={() => onOpenHelp('nmap')} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#101010] border border-zinc-700 text-[11px] text-cyan-300">
+                    <HelpCircle className="w-3 h-3" /> Nmap Help
+                  </button>
+                )}
+              </h2>
               <p className="text-zinc-400">
-                Validates IPv4/IPv6 + duplicates + scope, then runs conservative TCP discovery, optional UDP ports, -sV -sC, and web detection.
+                Validates IPv4/IPv6 + scope, enumerates TCP &amp; UDP ports, runs `-sV -sC`, tests EVERY open TCP port for HTTP/HTTPS, and feeds web endpoints into the automatic pipeline.
               </p>
             </div>
             <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-800 cursor-pointer text-zinc-200">
@@ -153,10 +203,18 @@ export function NetworkAssessmentPage({
                 </label>
               )}
             </div>
-            <div className="flex items-end pb-1">
+            <div className="space-y-1.5 pt-1">
               <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
                 <input type="checkbox" checked={runUdp} onChange={(e) => setRunUdp(e.target.checked)} className="accent-cyan-500" />
-                Include conservative important UDP ports
+                Include important UDP ports
+              </label>
+              <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+                <input type="checkbox" checked={runKatana} onChange={(e) => setRunKatana(e.target.checked)} className="accent-cyan-500" />
+                Run Katana crawl on detected web ports
+              </label>
+              <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+                <input type="checkbox" checked={runWapiti} onChange={(e) => setRunWapiti(e.target.checked)} className="accent-cyan-500" />
+                Include Wapiti safe profile
               </label>
             </div>
           </div>
@@ -211,6 +269,8 @@ export function NetworkAssessmentPage({
                     rate_pps: ratePps,
                     acknowledge_elevated_rate: ackElevatedRate,
                     run_udp: runUdp,
+                    run_katana: runKatana,
+                    run_wapiti: runWapiti,
                   })
                   onLaunched()
                 } catch (e) {
@@ -230,7 +290,7 @@ export function NetworkAssessmentPage({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-zinc-100">Mode 2: Existing Port Enumeration Results (`IP|port1,port2`)</h2>
-              <p className="text-zinc-400">Imports manual Nmap outputs to run service detection, non-standard port audits, and web discovery.</p>
+              <p className="text-zinc-400">Runs `-sV -sC`, deep protocol audits, and checks EVERY supplied TCP port for HTTP/HTTPS before auto-queuing web scans.</p>
             </div>
             <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#101010] border border-zinc-800 cursor-pointer text-zinc-200">
               <Upload className="w-3.5 h-3.5 text-cyan-400" /> Upload TXT/CSV
@@ -241,7 +301,7 @@ export function NetworkAssessmentPage({
             rows={4}
             value={portsInput}
             onChange={(e) => setPortsInput(e.target.value)}
-            placeholder={'127.0.0.1|8080,8443\n192.0.2.10|22,80,443,445'}
+            placeholder={'127.0.0.1|8080,8443\n192.0.2.10|22,80,443,445,6379'}
             className="w-full p-3 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
           />
           {portValidation && (
@@ -277,6 +337,8 @@ export function NetworkAssessmentPage({
                     project_id: selectedProjectId,
                     raw_records: portsInput,
                     confirm_ignore_invalid: confirmInvalidPort,
+                    run_katana: runKatana,
+                    run_wapiti: runWapiti,
                   })
                   onLaunched()
                 } catch (e) {
@@ -293,10 +355,25 @@ export function NetworkAssessmentPage({
 
       {subTab === 'network_audit' && (
         <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
-          <h2 className="text-sm font-semibold text-zinc-100">Network Service Misconfiguration Assessment</h2>
-          <p className="text-zinc-400">
-            Non-destructive checks across arbitrary/non-standard ports: SSH KEX/ciphers, SMB dialect/signing, LDAP anonymous bind, FTP anonymous/TLS, NFS exports, and explicit SNMP strings (no guessing).
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">Deep Network Service Misconfiguration Assessment</h2>
+              <p className="text-zinc-400">Select protocol modules below; probes adapt dynamically to detected services on any non-standard port.</p>
+            </div>
+            {onOpenHelp && (
+              <div className="flex flex-wrap gap-1.5">
+                {['ssh_audit', 'sslscan', 'smbclient', 'ldapsearch', 'showmount', 'netexec'].map((ht) => (
+                  <button
+                    key={ht}
+                    onClick={() => onOpenHelp(ht)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#101010] border border-zinc-800 text-[11px] text-cyan-300"
+                  >
+                    <HelpCircle className="w-3 h-3" /> {ht}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-zinc-400 mb-1">Authorized IPs / Hosts</label>
@@ -314,11 +391,28 @@ export function NetworkAssessmentPage({
                 <input value={netPorts} onChange={(e) => setNetPorts(e.target.value)} className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
               </div>
               <div>
-                <label className="block text-zinc-400 mb-1">Explicit Authorized SNMP Strings (Optional — Never Guessed)</label>
-                <input value={snmpComm} onChange={(e) => setSnmpComm(e.target.value)} placeholder="Comma-separated authorized strings" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100" />
+                <label className="block text-zinc-400 mb-1">Explicit Authorized SNMP Strings (Never Guessed)</label>
+                <input value={snmpComm} onChange={(e) => setSnmpComm(e.target.value)} placeholder="Optional comma-separated read-only strings" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100" />
               </div>
             </div>
           </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            {SERVICE_CHECKS.map((sc) => (
+              <label key={sc.id} className="flex items-start gap-2 p-2 rounded bg-[#050505] border border-zinc-800/80 text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedChecks.includes(sc.id)}
+                  onChange={(e) =>
+                    setSelectedChecks((prev) => (e.target.checked ? [...prev, sc.id] : prev.filter((x) => x !== sc.id)))
+                  }
+                  className="mt-0.5 accent-cyan-500"
+                />
+                <span>{sc.label}</span>
+              </label>
+            ))}
+          </div>
+
           <button
             onClick={async () => {
               setErr('')
@@ -328,6 +422,7 @@ export function NetworkAssessmentPage({
                   targets: netTargets.split(/[\s,]+/).filter(Boolean),
                   ports: netPorts.split(',').map((s) => Number(s.trim())).filter(Boolean),
                   explicit_snmp_communities: snmpComm.split(',').map((s) => s.trim()).filter(Boolean),
+                  checks: selectedChecks,
                 })
                 onLaunched()
               } catch (e) {
@@ -336,12 +431,120 @@ export function NetworkAssessmentPage({
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
           >
-            <Play className="w-3.5 h-3.5" /> Run Network Misconfiguration Audit
+            <Play className="w-3.5 h-3.5" /> Run Deep Network Audit
           </button>
         </div>
       )}
 
-      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="nmap" defaultTarget="127.0.0.1" />
+      {subTab === 'web_ports' && (
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">All-Port Web Service Detection Table</h2>
+              <p className="text-zinc-400">Every open TCP port audited by Mode 1 / Mode 2, showing web classification, banners, confidence, and manual verification.</p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'all', label: 'All Discovered' },
+                { id: 'web', label: 'Identified Web' },
+                { id: 'unidentified', label: 'Unidentified / Pending' },
+                { id: 'errors', label: 'Detection Errors' },
+                { id: 'manual_web', label: 'Manually Verified' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setPortFilter(f.id)}
+                  className={`px-2.5 py-1 rounded border text-[11px] ${
+                    portFilter === f.id ? 'bg-cyan-950/60 border-cyan-500 text-cyan-300' : 'bg-[#050505] border-zinc-800 text-zinc-400'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+              <button onClick={loadDiscoveredPorts} className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#101010] border border-zinc-700 text-zinc-200">
+                <RefreshCw className="w-3 h-3" /> Refresh
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#050505] text-zinc-400 border-b border-zinc-800">
+                <tr>
+                  <th className="p-2.5">IP</th>
+                  <th className="p-2.5">Port</th>
+                  <th className="p-2.5">Protocol</th>
+                  <th className="p-2.5">Service / Server</th>
+                  <th className="p-2.5">Web Server</th>
+                  <th className="p-2.5">URL</th>
+                  <th className="p-2.5">Confidence</th>
+                  <th className="p-2.5">Manual Verify &amp; Scan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/70">
+                {portRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-6 text-center text-zinc-500">
+                      No port records for this project/filter yet. Run Mode 1 or Mode 2 against an authorized target.
+                    </td>
+                  </tr>
+                ) : (
+                  portRows.map((pr) => (
+                    <tr key={pr.id} className="hover:bg-[#101010]">
+                      <td className="p-2.5 font-mono text-zinc-200">{pr.ip_address}</td>
+                      <td className="p-2.5 font-mono text-cyan-300">{pr.port}</td>
+                      <td className="p-2.5 uppercase text-zinc-300">{pr.web_scheme || pr.protocol}</td>
+                      <td className="p-2.5 text-zinc-300">
+                        <div>{pr.web_server || pr.nmap_service || 'Unknown'}</div>
+                        {pr.error_detail && <div className="text-[10px] text-amber-400 truncate max-w-[180px]">{pr.error_detail}</div>}
+                      </td>
+                      <td className="p-2.5">
+                        {pr.web_status === 'yes' ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold"><CheckCircle2 className="w-3.5 h-3.5" /> Yes</span>
+                        ) : pr.web_status === 'no' ? (
+                          <span className="text-zinc-500">No</span>
+                        ) : pr.web_status === 'error' ? (
+                          <span className="text-red-400">Error</span>
+                        ) : (
+                          <span className="text-amber-400">Pending</span>
+                        )}
+                      </td>
+                      <td className="p-2.5 font-mono text-cyan-300 break-all">{pr.web_url || '—'}</td>
+                      <td className="p-2.5 capitalize text-zinc-300">{pr.web_confidence}</td>
+                      <td className="p-2.5">
+                        <div className="flex gap-1">
+                          <button
+                            onClick={async () => {
+                              const r = await api.verifyPortAsWeb(selectedProjectId, pr.id, { is_web: true, scheme: 'http', run_web_pipeline: true })
+                              setStatusMsg(`Marked ${r.web_url} as HTTP Web Service & queued Web Assessment pipeline.`)
+                              await loadDiscoveredPorts()
+                            }}
+                            className="px-2 py-1 rounded bg-[#101010] border border-zinc-700 text-cyan-300 text-[10px]"
+                          >
+                            HTTP + Scan
+                          </button>
+                          <button
+                            onClick={async () => {
+                              const r = await api.verifyPortAsWeb(selectedProjectId, pr.id, { is_web: true, scheme: 'https', run_web_pipeline: true })
+                              setStatusMsg(`Marked ${r.web_url} as HTTPS Web Service & queued Web Assessment pipeline.`)
+                              await loadDiscoveredPorts()
+                            }}
+                            className="px-2 py-1 rounded bg-[#101010] border border-zinc-700 text-emerald-300 text-[10px]"
+                          >
+                            HTTPS + Scan
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="nmap" defaultTarget="127.0.0.1" onOpenHelp={onOpenHelp} />
     </div>
   )
 }

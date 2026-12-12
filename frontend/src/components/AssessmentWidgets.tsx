@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckSquare, Terminal } from 'lucide-react'
+import { CheckSquare, HelpCircle, Terminal } from 'lucide-react'
 import { api } from '../api/client'
 import type { ChecklistItem, Project, ScanProfile } from '../types'
 
@@ -68,9 +68,11 @@ export function ProjectProfileToolbar({
 export function PreScanChecklistPanel({
   show,
   filterIds,
+  onOpenHelp,
 }: {
   show: boolean
   filterIds?: string[]
+  onOpenHelp?: (tool: string) => void
 }) {
   const [checklist, setChecklist] = useState<ChecklistItem[]>([])
   const [checkedTools, setCheckedTools] = useState<Record<string, boolean>>({})
@@ -113,14 +115,30 @@ export function PreScanChecklistPanel({
                 onChange={(e) => setCheckedTools({ ...checkedTools, [item.id]: e.target.checked })}
                 className="mt-0.5 accent-cyan-500"
               />
-              <div className="min-w-0">
-                <div className="font-semibold text-zinc-200 flex flex-wrap items-center gap-1.5">
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-zinc-200 flex flex-wrap items-center justify-between gap-1.5">
                   <span>{item.name}</span>
-                  {item.requires_separate_approval && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700/60 text-[10px]">
-                      Approval Gate
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {item.requires_separate_approval && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700/60 text-[10px]">
+                        Approval Gate
+                      </span>
+                    )}
+                    {onOpenHelp && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          onOpenHelp(item.tool.replace('cyberreconix_', ''))
+                        }}
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#101010] border border-zinc-700 text-cyan-300 hover:border-cyan-500 text-[10px]"
+                        title="Open tool help"
+                      >
+                        <HelpCircle className="w-2.5 h-2.5" /> Help
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="text-[11px] text-zinc-400 mt-0.5">{item.purpose}</div>
                 <div className="text-[10px] text-zinc-500 mt-1">
@@ -139,10 +157,12 @@ export function CommandPreviewPanel({
   selectedProjectId,
   defaultTool = 'nmap',
   defaultTarget = '127.0.0.1',
+  onOpenHelp,
 }: {
   selectedProjectId: string
   defaultTool?: string
   defaultTarget?: string
+  onOpenHelp?: (tool: string) => void
 }) {
   const [cmdTool, setCmdTool] = useState(defaultTool)
   const [cmdTarget, setCmdTarget] = useState(defaultTarget)
@@ -164,12 +184,29 @@ export function CommandPreviewPanel({
           <option value="pathplunderer">PathPlunderer</option>
           <option value="endpointgalaxy">EndpointGalaxy</option>
           <option value="nuclei">Nuclei (Safe Tags)</option>
+          <option value="katana">Katana</option>
+          <option value="wapiti">Wapiti (Safe Profile)</option>
+          <option value="offat">OWASP OFFAT</option>
+          <option value="httpx">httpx</option>
+          <option value="whatweb">WhatWeb</option>
+          <option value="ssh_audit">ssh-audit</option>
+          <option value="sslscan">sslscan</option>
+          <option value="dnsx">dnsx</option>
+          <option value="subfinder">Subfinder</option>
           <option value="trivy">Trivy</option>
           <option value="gobuster">Gobuster</option>
           <option value="feroxbuster">Feroxbuster</option>
-          <option value="httpx">httpx</option>
           <option value="zap">OWASP ZAP Baseline</option>
         </select>
+        {onOpenHelp && (
+          <button
+            type="button"
+            onClick={() => onOpenHelp(cmdTool === 'endpointgalaxy' ? 'endpoint_galaxy' : cmdTool)}
+            className="inline-flex items-center gap-1 px-2.5 py-2 rounded bg-[#101010] border border-zinc-700 text-cyan-300"
+          >
+            <HelpCircle className="w-3.5 h-3.5" /> Help
+          </button>
+        )}
         <input
           value={cmdTarget}
           onChange={(e) => setCmdTarget(e.target.value)}

@@ -16,14 +16,18 @@ from app.models.schemas import (
     BruteForceModuleRequest,
     CloudScanRequest,
     IPValidationRequest,
+    KatanaCrawlRequest,
     Mode1ScanRequest,
     Mode2ScanRequest,
     Mode3ScanRequest,
     NetworkAuditRequest,
+    OffatScanRequest,
     PortListValidationRequest,
+    PortWebVerifyRequest,
     RedTeamReconRequest,
     SubdomainScanRequest,
     URLValidationRequest,
+    WapitiScanRequest,
 )
 from app.services.validators import validate_ip_list, validate_port_records, validate_url_list
 
@@ -49,6 +53,45 @@ async def api_prescan_checklist(request: Request) -> Dict[str, Any]:
             "expected_impact": "Low (conservative --max-rate 10 pps)",
             "execution_mode": "Active (Safe)",
             "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "katana_crawl",
+            "tool": "katana",
+            "name": "Katana Web & JS Endpoint Crawler",
+            "purpose": "Extract endpoints, parameters, forms, and API specs inside scope boundaries.",
+            "available": True,
+            "installed_version": by_name["katana"]["version"] or "Built-in fallback active",
+            "latest_known_version": by_name["katana"]["latest_known_version"],
+            "expected_impact": "Low (scope-locked -fs fqdn)",
+            "execution_mode": "Active (Safe)",
+            "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "offat_spec",
+            "tool": "offat",
+            "name": "OWASP OFFAT OpenAPI Spec Analysis",
+            "purpose": "Inspect discovered OpenAPI/Swagger specs statically (live probing requires approval).",
+            "available": True,
+            "installed_version": by_name["offat"]["version"] or "Spec analyzer active",
+            "latest_known_version": by_name["offat"]["latest_known_version"],
+            "expected_impact": "None (Static spec analysis)",
+            "execution_mode": "Passive / Approval-Gated Live",
+            "default_enabled": True,
+            "requires_separate_approval": False,
+        },
+        {
+            "id": "wapiti_safe",
+            "tool": "wapiti",
+            "name": "Wapiti Safe Web Misconfig Profile",
+            "purpose": "Run low-impact Wapiti modules (http_headers, cookieflags, csp, htaccess, backup).",
+            "available": by_name["wapiti"]["installed"],
+            "installed_version": by_name["wapiti"]["version"] or "Not installed",
+            "latest_known_version": by_name["wapiti"]["latest_known_version"],
+            "expected_impact": "Low (safe modules only)",
+            "execution_mode": "Active (Safe)",
+            "default_enabled": False,
             "requires_separate_approval": False,
         },
         {
@@ -293,6 +336,45 @@ async def api_launch_auth_posture(payload: AuthPostureRequest, request: Request)
 @router.get("/scans/auth-posture/policy")
 async def api_auth_posture_policy(request: Request) -> Dict[str, Any]:
     return request.app.state.container.orchestrator.auth_posture.get_module_policy_status()
+
+
+@router.post("/scans/offat")
+async def api_launch_offat(payload: OffatScanRequest, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.orchestrator.launch_offat_assessment(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/scans/wapiti")
+async def api_launch_wapiti(payload: WapitiScanRequest, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.orchestrator.launch_wapiti_scan(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/scans/katana")
+async def api_launch_katana(payload: KatanaCrawlRequest, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.orchestrator.launch_katana_crawl(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/projects/{project_id}/ports")
+async def api_list_project_ports(project_id: str, request: Request, filter: str = "all") -> List[Dict[str, Any]]:
+    return request.app.state.container.db.list_discovered_ports(project_id, filter_mode=filter)
+
+
+@router.post("/projects/{project_id}/ports/{port_id}/verify-web")
+async def api_verify_port_as_web(project_id: str, port_id: str, payload: PortWebVerifyRequest, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.orchestrator.verify_discovered_port_as_web(
+            project_id, port_id, is_web=payload.is_web, scheme=payload.scheme, run_pipeline=payload.run_web_pipeline
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/tasks")

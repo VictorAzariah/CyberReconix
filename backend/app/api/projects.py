@@ -63,6 +63,7 @@ async def get_overview(request: Request) -> Dict[str, Any]:
     tools_info = await c.tool_manager.check_all(include_env_probes=False)
     installed_tools = sum(1 for t in tools_info["tools"] if t["installed"])
     containers = docker_info.get("containers") or []
+    burp_cfg = c.burp.get_config()
 
     return {
         "kpis": {
@@ -118,6 +119,12 @@ async def get_overview(request: Request) -> Dict[str, Any]:
             "installed_version": "1.0.0",
             "repo": c.updater.get_repo_slug(),
             "backups_count": len(c.updater.list_backups()),
+        },
+        "burp_status": {
+            "enabled": burp_cfg["enabled"],
+            "proxy_url": burp_cfg["proxy_url"] or f"http://{burp_cfg['proxy_host']}:{burp_cfg['proxy_port']}",
+            "installed": burp_cfg["detected_install"]["installed"],
+            "version": burp_cfg["detected_install"]["version"],
         },
         "global_paused": c.task_engine.global_paused,
         "emergency_stopped": c.task_engine.emergency_stopped,
