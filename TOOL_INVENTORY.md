@@ -1,4 +1,4 @@
-# Tool Inventory & Integration Policy (v1.1.0 — 36 Registered Tools)
+# Tool Inventory & Integration Policy (v1.2.0 — 36 Registered Tools)
 
 Every tool registered in `backend/app/adapters/tool_registry.py` exposes live CLI help (`? Help` modal & `Tool Help & Docs`), version probing, availability badges (Local / Docker / Kali WSL), category filtering, enable/disable toggles, execution telemetry, and last error status.
 
@@ -8,9 +8,9 @@ Every tool registered in `backend/app/adapters/tool_registry.py` exposes live CL
 | --- | --- | --- | --- |
 | PathPlunderer | 4.3 | Apache-2.0 | Safe rate-limited directory discovery (`common.txt`), subdomain & vhost enumeration |
 | EndpointGalaxy | 4.2.0 | MIT | Passive & approval-gated Red Team subdomain and endpoint discovery |
-| CyberReconix Network Probes | 1.1.0 | MIT | Non-destructive 20-protocol posture engine (SSH, FTP, LDAP/LDAPS, SMB2, SNMP explicit, RDP NLA, Telnet, VNC, MySQL, PostgreSQL, MSSQL, Redis, Memcached, MongoDB, SMTP, IMAP/POP3, MQTT, AMQP, SIP, Docker/K8s/WinRM/ES HTTP APIs) on standard and non-standard ports |
-| CyberReconix Web & All-Port Detector | 1.1.0 | MIT | All open TCP port HTTP/HTTPS detector, headers, CORS, cookies, redirects, TLS cert/cipher checks, WordPress/Drupal hygiene, and scope-locked crawler fallback |
-| CyberReconix Severity Engine | 1.1.0 | MIT | Deterministic CVSS / exposure / evidence / confidence severity & OWASP Top 10 mapping |
+| CyberReconix Network Probes | 1.2.0 | MIT | Non-destructive 20-protocol posture engine (SSH, FTP, LDAP/LDAPS, SMB2, SNMP explicit, RDP NLA, Telnet, VNC, MySQL, PostgreSQL, MSSQL, Redis, Memcached, MongoDB, SMTP, IMAP/POP3, MQTT, AMQP, SIP, Docker/K8s/WinRM/ES HTTP APIs) on standard and non-standard ports |
+| CyberReconix Web & All-Port Detector | 1.2.0 | MIT | All open TCP port HTTP/HTTPS detector, headers, CORS, cookies, redirects, TLS cert/cipher checks, WordPress/Drupal hygiene, and scope-locked crawler fallback |
+| CyberReconix Severity Engine | 1.2.0 | MIT | Deterministic CVSS / exposure / evidence / confidence severity & OWASP Top 10 mapping |
 
 ## Integrated Security Tools (Docker Workers, Python Venv & Kali WSL)
 

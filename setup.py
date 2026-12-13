@@ -46,7 +46,7 @@ eg_pkgs = find_packages(where="backend/vendor/endpointgalaxy", include=["endpoin
 
 setup(
     name="cyberreconix",
-    version="1.1.0",
+    version="1.2.0",
     description="CyberReconix — Self-Hosted Automated Attack Surface Discovery & Security Assessment Platform",
     long_description=(ROOT / "README.md").read_text(encoding="utf-8") if (ROOT / "README.md").is_file() else "",
     long_description_content_type="text/markdown",
@@ -60,6 +60,7 @@ setup(
         "endpointgalaxy": "backend/vendor/endpointgalaxy/endpointgalaxy",
     },
     include_package_data=True,
+    zip_safe=False,
     cmdclass={"build_py": CyberReconixBuildPy},
     install_requires=_read_requirements(),
     extras_require={"dev": ["pytest>=8.3.0", "pytest-asyncio>=0.24.0"]},

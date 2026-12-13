@@ -39,7 +39,7 @@ python -m pip install -e . --no-build-isolation
 python -m pip install -r requirements.txt
 python setup.py install
 ```
-*(Note: Modern `setuptools` emits a deprecation notice when invoking `setup.py install` directly; it still builds and installs the egg, `_pkg_data`, and `cyberreconix` console script cleanly. Prefer `pip install .` for PEP 517 installs.)*
+*(Note: `setup.py` configures `zip_safe=False` so bundled `app/_pkg_data` assets extract cleanly on disk. Modern `setuptools` emits a deprecation notice when invoking `setup.py install` directly; it still builds and installs cleanly into isolated venvs. Prefer `pip install .` for PEP 517 installs.)*
 
 ## Launch From Any Directory
 

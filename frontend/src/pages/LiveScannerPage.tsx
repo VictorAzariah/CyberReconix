@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { HelpCircle, OctagonX, Pause, Play, Square, Terminal } from 'lucide-react'
+import { HelpCircle, OctagonX, Pause, Play, RotateCcw, Square, Terminal } from 'lucide-react'
 import { api } from '../api/client'
 import { TaskStatusBadge } from '../components/Badges'
 import type { ScanTask } from '../types'
@@ -50,11 +50,23 @@ export function LiveScannerPage({
   const [tasks, setTasks] = useState<ScanTask[]>([])
   const [selectedTaskId, setSelectedTaskId] = useState<string>('')
   const [logs, setLogs] = useState<Array<{ id: number; timestamp: string; level: string; message: string }>>([])
+  const [actionError, setActionError] = useState<string>('')
 
   const refresh = async () => {
     const list = await api.listTasks()
     setTasks(list)
     if (!selectedTaskId && list[0]) setSelectedTaskId(list[0].id)
+  }
+
+  const handleRestartTask = async (taskId: string) => {
+    setActionError('')
+    try {
+      const res = await api.restartTask(taskId)
+      if (res.new_task_id) setSelectedTaskId(res.new_task_id)
+      await refresh()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to restart task')
+    }
   }
 
   useEffect(() => {
@@ -104,6 +116,11 @@ export function LiveScannerPage({
       </div>
 
       {/* Multi-Tool Execution Pipeline Strip */}
+      {actionError && (
+        <div className="bg-red-950/60 border border-red-700 text-red-200 text-xs rounded-lg px-3 py-2">
+          {actionError}
+        </div>
+      )}
       <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-3">
         <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-2">
           Execution Pipeline {selectedTask ? `(${selectedTask.phase} • ${selectedTask.status})` : ''}
@@ -204,7 +221,7 @@ export function LiveScannerPage({
                     <span>Rate: <strong className="text-zinc-200">{t.current_rate} req/s</strong></span>
                     <span>Elapsed: <strong className="text-zinc-200">{formatElapsed(t.started_at, t.finished_at)}</strong></span>
                   </div>
-                  {isActive && (
+                  {isActive ? (
                     <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
                       {t.status === 'paused' ? (
                         <button onClick={() => api.resumeTask(t.id).then(refresh)} className="px-2 py-1 rounded bg-emerald-800 text-white">Resume</button>
@@ -213,6 +230,16 @@ export function LiveScannerPage({
                       )}
                       <button onClick={() => api.cancelTask(t.id).then(refresh)} className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-800 text-white">
                         <Square className="w-2.5 h-2.5" /> Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => handleRestartTask(t.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-900/80 hover:bg-cyan-800 border border-cyan-700/70 text-cyan-100"
+                        title="Restart scan using saved safe configuration"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" /> Restart
                       </button>
                     </div>
                   )}

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -364,16 +365,27 @@ class UpdaterService:
             self.restore_backup(backup["filename"])
             return {"updated": False, "backup": backup, "rolled_back": True, "error": redact_secrets(str(exc))}
 
+    def _effective_data_dirs(self) -> Tuple[Path, Path]:
+        custom_data = os.environ.get("CYBERRECONIX_DATA_DIR")
+        if custom_data:
+            data_dir = Path(custom_data).resolve()
+            backups_dir = data_dir / "backups"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            backups_dir.mkdir(parents=True, exist_ok=True)
+            return data_dir, backups_dir
+        ensure_data_directories()
+        return DATA_DIR, BACKUPS_DIR
+
     def create_backup(self, label: str = "pre_update") -> Dict[str, Any]:
         """Create a SHA-256 verified zip archive of runtime data outside replaceable app code."""
-        ensure_data_directories()
+        data_dir, backups_dir = self._effective_data_dirs()
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_file = BACKUPS_DIR / f"cyberreconix_{label}_{stamp}.zip"
+        backup_file = backups_dir / f"cyberreconix_{label}_{stamp}.zip"
 
         with zipfile.ZipFile(backup_file, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for item in DATA_DIR.rglob("*"):
-                if item.is_file() and BACKUPS_DIR not in item.parents and item.name != "cyberreconix.pid":
-                    zf.write(item, item.relative_to(DATA_DIR))
+            for item in data_dir.rglob("*"):
+                if item.is_file() and backups_dir not in item.parents and item.name != "cyberreconix.pid":
+                    zf.write(item, item.relative_to(data_dir))
 
         digest = hashlib.sha256(backup_file.read_bytes()).hexdigest()
         return {
@@ -384,22 +396,23 @@ class UpdaterService:
         }
 
     def list_backups(self) -> List[Dict[str, Any]]:
-        ensure_data_directories()
+        _, backups_dir = self._effective_data_dirs()
         return [
             {"filename": zf.name, "path": str(zf), "size_bytes": zf.stat().st_size}
-            for zf in sorted(BACKUPS_DIR.glob("*.zip"), reverse=True)
+            for zf in sorted(backups_dir.glob("*.zip"), reverse=True)
         ]
 
     def restore_backup(self, filename: str) -> Dict[str, Any]:
+        data_dir, backups_dir = self._effective_data_dirs()
         candidate = Path(filename)
         if not candidate.is_file():
-            candidate = (BACKUPS_DIR / filename).resolve()
-            if candidate.parent != BACKUPS_DIR.resolve() or not candidate.is_file():
+            candidate = (backups_dir / filename).resolve()
+            if candidate.parent != backups_dir.resolve() or not candidate.is_file():
                 raise FileNotFoundError(f"Backup archive not found: {filename}")
         with zipfile.ZipFile(candidate, "r") as zf:
             for member in zf.namelist():
-                dest = (DATA_DIR / member).resolve()
-                if DATA_DIR.resolve() not in dest.parents and dest != DATA_DIR.resolve():
+                dest = (data_dir / member).resolve()
+                if data_dir.resolve() not in dest.parents and dest != data_dir.resolve():
                     raise ValueError(f"Unsafe archive entry path: {member}")
-            zf.extractall(DATA_DIR)
-        return {"restored": candidate.name, "data_dir": str(DATA_DIR)}
+            zf.extractall(data_dir)
+        return {"restored": candidate.name, "data_dir": str(data_dir)}

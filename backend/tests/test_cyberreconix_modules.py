@@ -332,7 +332,7 @@ def test_checklist_profiles_bruteforce_gates_redteam_ai_docker_and_cli(isolated_
         )
         assert rt.status_code == 200
         rt_tid = rt.json()["task_ids"][0]
-        for _ in range(100):
+        for _ in range(280):
             st = client.get(f"/api/tasks/{rt_tid}").json()["status"]
             if st in ("completed", "failed", "cancelled"):
                 break

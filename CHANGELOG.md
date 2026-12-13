@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.0 (2026-12-13)
+
+### Added & Hardened
+- **Individual Scan Restart (`POST /api/tasks/{task_id}/restart` + Live Scanner UI)**: Re-queues completed, cancelled, failed, or stopped scans with their saved safe `scan_config_json` while blocking restarts of active tasks and preserving per-target focus for Modes 1–3.
+- **Packaging & CLI Isolation Fixes**:
+  - Added `zip_safe=False` in `setup.py` and unified `v1.2.0` metadata across `pyproject.toml`, `setup.py`, `backend/app/config.py`, `cyberreconix/__init__.py`, and `frontend/package.json`.
+  - Updated `UpdaterService` (`create_backup`, `list_backups`, `restore_backup`) and `cli.py` PID resolution to resolve `CYBERRECONIX_DATA_DIR` dynamically at runtime so isolated CLI/test runs never mutate default runtime directories.
+  - Fixed `cli.py` `_stop_cyberreconix` so `--stop` without `--docker` never invokes `docker compose down`.
+- **Comprehensive Multi-Suite Automated Verification (`scripts/run_tests.py` + `TEST_REPORT.md`)**:
+  - Separate test runner categories: `unit`, `integration`, `cli`, `packaging`, `docker`, `ui`, and `all` with automatic JUnit-backed Markdown matrix generation (`TEST_REPORT.md`).
+  - Added `test_packaging_equivalence.py` verifying full end-to-end equivalence across Direct Python, `python setup.py install`, `pip install .`, and `pip install -e .` outside the repo directory.
+  - Added `test_docker_stack.py` verifying 8/8 container health, container logs, individual worker restarts, container raw-socket capabilities, and PostgreSQL persistence across `docker compose down` + `up`.
+  - Added `test_ui_e2e.py` (Playwright headless Edge) verifying pitch-black CSS, 16-tab navigation, real DB project persistence across reloads, scan launch & UI Restart, finding triage DB persistence, HTML report download, Tool Help terminal, Burp toggle, Tool Manager filters, and Settings backup.
+  - Extended `test_cli_and_modes.py` for `--check-tool-status --strict` (`exit 10`), `--update`, `--update-tools`, scan restart validation, and bounded concurrent workload (`max_concurrent_tasks=2`).
+
 ## v1.1.0 (2026-12-11)
 
 ### Added & Fixed

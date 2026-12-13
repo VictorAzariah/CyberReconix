@@ -7,6 +7,7 @@ Network Service Misconfiguration Assessment, Subdomain/DNS, Cloud/Trivy,
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -1871,3 +1872,67 @@ class ScanOrchestrator:
         if is_web and run_pipeline:
             launched = self.launch_mode3(Mode3ScanRequest(project_id=project_id, raw_urls=url, run_dir_discovery=True, run_nuclei=True, run_katana=True))
         return {"port_id": port_id, "web_url": url if is_web else "", "manual_verified": True, "launched_scan": launched}
+
+    def restart_task(self, task_id: str) -> Dict[str, Any]:
+        """Re-queue an individual stopped, cancelled, failed, or completed scan using its saved safe config."""
+        task = self.task_engine.get_task(task_id)
+        if not task:
+            raise ValueError(f"Scan task not found: {task_id}")
+        if task.get("status") in {"queued", "running", "paused"}:
+            raise ValueError("Cancel or stop an active task before restarting it.")
+
+        raw_cfg = task.get("scan_config_json") or "{}"
+        try:
+            cfg: Dict[str, Any] = json.loads(raw_cfg) if isinstance(raw_cfg, str) else dict(raw_cfg)
+        except Exception as exc:
+            raise ValueError(f"Saved scan configuration could not be parsed: {exc}") from exc
+
+        cfg.setdefault("project_id", task["project_id"])
+        mode = str(task.get("mode") or "")
+        target = str(task.get("target") or "").strip()
+
+        if mode == "mode1_ip":
+            if target and not cfg.get("raw_ips"):
+                cfg["raw_ips"] = target
+            elif target:
+                cfg["raw_ips"] = target
+            res = self.launch_mode1(Mode1ScanRequest(**cfg))
+        elif mode == "mode2_ports":
+            if target and cfg.get("raw_records"):
+                ip_part = target.split(" ", 1)[0].strip()
+                filtered = [ln for ln in str(cfg["raw_records"]).splitlines() if ln.strip().startswith(ip_part)]
+                if filtered:
+                    cfg["raw_records"] = "\n".join(filtered)
+            res = self.launch_mode2(Mode2ScanRequest(**cfg))
+        elif mode == "mode3_web":
+            if target:
+                cfg["raw_urls"] = target
+            res = self.launch_mode3(Mode3ScanRequest(**cfg))
+        elif mode == "network_audit":
+            res = self.launch_network_audit(NetworkAuditRequest(**cfg))
+        elif mode.startswith("bruteforce_"):
+            res = self.launch_bruteforce_module(BruteForceModuleRequest(**cfg))
+        elif mode == "subdomain":
+            res = self.launch_subdomain_discovery(SubdomainScanRequest(**cfg))
+        elif mode == "cloud":
+            res = self.launch_cloud_assessment(CloudScanRequest(**cfg))
+        elif mode == "redteam":
+            res = self.launch_redteam_recon(RedTeamReconRequest(**cfg))
+        elif mode == "auth_posture":
+            res = self.launch_auth_posture(AuthPostureRequest(**cfg))
+        elif mode == "offat_api":
+            res = self.launch_offat_assessment(OffatScanRequest(**cfg))
+        elif mode == "wapiti":
+            res = self.launch_wapiti_scan(WapitiScanRequest(**cfg))
+        elif mode == "katana_crawl":
+            res = self.launch_katana_crawl(KatanaCrawlRequest(**cfg))
+        else:
+            raise ValueError(f"Task mode '{mode}' does not support individual restart.")
+
+        new_task_ids = res.get("task_ids") or []
+        return {
+            "restarted_from": task_id,
+            "mode": mode,
+            "new_task_id": new_task_ids[0] if new_task_ids else "",
+            **res,
+        }

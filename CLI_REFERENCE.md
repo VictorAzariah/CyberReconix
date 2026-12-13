@@ -11,7 +11,7 @@ The unified CLI entrypoint works identically across all three installation modes
 
 | Flag | Description | Exit Codes |
 | --- | --- | --- |
-| `--version` | Show installed CyberReconix version (`CyberReconix v1.1.0`). | `0` |
+| `--version` | Show installed CyberReconix version (`CyberReconix v1.2.0`). | `0` |
 | `-h`, `--help` | Show complete CLI usage and exit. | `0` |
 | `--json` | Output machine-readable JSON (used with `--check-tool-status`, `--doctor`, `--update`, `--update-tools`, `--backup`, `--restore`). | `0` / mode code |
 | `--yes` | Non-interactive confirmation for `--update`, `--update-tools`, or `--restore`. | Mode code |
@@ -22,7 +22,7 @@ The unified CLI entrypoint works identically across all three installation modes
 | --- | --- |
 | `cyberreconix --start [--daemon] [--host 127.0.0.1] [--port 8742] [--open-browser]` | Start native FastAPI + bundled React UI (`127.0.0.1` default). Use `--daemon` to detach and track PID under `<data_dir>/cyberreconix.pid`. |
 | `cyberreconix --start --docker` | Start the 8-container Docker Compose cluster (`docker compose up -d --build`). |
-| `cyberreconix --stop` | Stop the tracked native daemon cleanly via PID termination. |
+| `cyberreconix --stop` | Stop the tracked native daemon cleanly via PID termination (never stops Docker unless `--docker` is passed). |
 | `cyberreconix --stop --docker` | Run `docker compose down` while preserving persistent volumes. |
 
 ## Diagnostics & Tool Inspection

@@ -159,9 +159,9 @@ async def test_updater_check_and_git_tag_upgrade_guards(isolated_container, tmp_
         subprocess.run([git_bin, "-C", str(work), "add", "README.md"], check=True)
         subprocess.run([git_bin, "-C", str(work), "commit", "-m", "init"], check=True, capture_output=True)
         subprocess.run([git_bin, "-C", str(work), "tag", "v1.0.0"], check=True)
-        (work / "README.md").write_text("v1.1.0\n", encoding="utf-8")
-        subprocess.run([git_bin, "-C", str(work), "commit", "-am", "release 1.1.0"], check=True, capture_output=True)
-        subprocess.run([git_bin, "-C", str(work), "tag", "v1.1.0"], check=True)
+        (work / "README.md").write_text("v9.9.0\n", encoding="utf-8")
+        subprocess.run([git_bin, "-C", str(work), "commit", "-am", "release 9.9.0"], check=True, capture_output=True)
+        subprocess.run([git_bin, "-C", str(work), "tag", "v9.9.0"], check=True)
         subprocess.run([git_bin, "-C", str(work), "remote", "add", "origin", str(bare)], check=True)
         subprocess.run([git_bin, "-C", str(work), "push", "origin", "--all"], check=True, capture_output=True)
         subprocess.run([git_bin, "-C", str(work), "push", "origin", "--tags"], check=True, capture_output=True)
@@ -178,17 +178,17 @@ async def test_updater_check_and_git_tag_upgrade_guards(isolated_container, tmp_
 
         # Uncommitted local edit guard
         (clone / "README.md").write_text("local uncommitted change\n", encoding="utf-8")
-        dirty = await svc.apply_git_update(target_tag="v1.1.0")
+        dirty = await svc.apply_git_update(target_tag="v9.9.0")
         assert dirty["updated"] is False
         assert "Uncommitted local changes" in dirty["error"]
         assert Path(dirty["backup"]["backup_file"]).is_file()
 
-        # Restore clean v1.0.0 checkout and apply v1.1.0 tag fast-forward
+        # Restore clean v1.0.0 checkout and apply v9.9.0 tag fast-forward
         subprocess.run([git_bin, "-C", str(clone), "checkout", "--", "README.md"], check=True)
         subprocess.run([git_bin, "-C", str(clone), "checkout", "-B", "main", "v1.0.0"], check=True, capture_output=True)
-        ok = await svc.apply_git_update(target_tag="v1.1.0")
+        ok = await svc.apply_git_update(target_tag="v9.9.0")
         assert ok["updated"] is True
-        assert "v1.1.0" in (clone / "README.md").read_text(encoding="utf-8")
+        assert "v9.9.0" in (clone / "README.md").read_text(encoding="utf-8")
 
 
 def test_cli_start_daemon_and_stop_lifecycle(tmp_path):
@@ -234,3 +234,167 @@ def test_cli_start_daemon_and_stop_lifecycle(tmp_path):
             timeout=20,
         )
         assert stop_res.returncode == 0
+
+
+@pytest.mark.cli
+def test_cli_strict_status_update_flags_and_stop_safety(tmp_path, monkeypatch, capsys):
+    from app.adapters.tool_manager import ToolManager
+    from app.services.updater import UpdaterService
+
+    isolated_data = tmp_path / "strict_cli_data"
+    monkeypatch.setenv("CYBERRECONIX_DATA_DIR", str(isolated_data))
+
+    # 1. --stop without --docker must NOT invoke docker compose down when no local daemon PID exists
+    invoked_cmds = []
+    real_run = subprocess.run
+
+    def _spy_run(cmd, *args, **kwargs):
+        invoked_cmds.append(list(cmd) if isinstance(cmd, (list, tuple)) else str(cmd))
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", _spy_run)
+    assert cli_main(["--stop"]) == 0
+    assert not any("docker" in str(c[0]).lower() and "down" in " ".join(map(str, c)).lower() for c in invoked_cmds)
+    assert "No running CyberReconix local daemon" in capsys.readouterr().out
+
+    # 2. --check-tool-status --strict exits 10 if any optional tool is missing, 0 when all installed
+    async def _fake_check_all_missing(self, include_env_probes: bool = False):
+        return {
+            "os": "Windows",
+            "wordlists_count": 72,
+            "tools": [{"name": "nmap", "installed": False, "mandatory": False, "version": "", "latest_known_version": "7.95"}],
+        }
+
+    monkeypatch.setattr(ToolManager, "check_all", _fake_check_all_missing)
+    assert cli_main(["--check-tool-status", "--strict", "--json"]) == 10
+    _ = capsys.readouterr()
+
+    async def _fake_check_all_ok(self, include_env_probes: bool = False):
+        return {
+            "os": "Linux",
+            "wordlists_count": 72,
+            "tools": [{"name": "nmap", "installed": True, "mandatory": False, "version": "7.95", "latest_known_version": "7.95"}],
+        }
+
+    monkeypatch.setattr(ToolManager, "check_all", _fake_check_all_ok)
+    assert cli_main(["--check-tool-status", "--strict", "--json"]) == 0
+    _ = capsys.readouterr()
+
+    # 3. --update --yes (up-to-date path and mocked update path) and --update-tools --yes
+    async def _fake_up_to_date(self, repo_slug=None):
+        return {
+            "install_mode": "direct_python",
+            "git_remote": repo_slug or "VictorAzariah/CyberReconix",
+            "installed_version": "1.2.0",
+            "latest_version": "1.2.0",
+            "update_available": False,
+        }
+
+    monkeypatch.setattr(UpdaterService, "check_for_updates", _fake_up_to_date)
+    assert cli_main(["--update", "--yes"]) == 0
+    assert "already up to date" in capsys.readouterr().out.lower()
+
+    assert cli_main(["--update-tools", "--tools", "pathplunderer", "--yes"]) == 0
+    ut_out = json.loads(capsys.readouterr().out)
+    assert ut_out["results"][0]["status"] == "preserved_local"
+
+
+@pytest.mark.cli
+def test_individual_task_restart_endpoint_and_concurrency(isolated_container):
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _LabHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"<html><title>Restart Lab</title><body><h1>CyberReconix Lab</h1></body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _LabHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        app = create_app(container=isolated_container)
+        with TestClient(app) as client:
+            pid = client.post(
+                "/api/projects",
+                json={"name": "RestartConcurrencyProj", "description": "", "notes": "", "scope": ScopePolicy(authorized_ips=["127.0.0.1"], authorized_domains=["127.0.0.1"]).model_dump()},
+            ).json()["id"]
+
+            # Launch a lightweight Mode 3 scan and wait for completion
+            launch = client.post(
+                "/api/scans/mode3",
+                json={
+                    "project_id": pid,
+                    "raw_urls": f"http://127.0.0.1:{port}",
+                    "run_dir_discovery": False,
+                    "run_nuclei": False,
+                    "run_katana": False,
+                    "run_wapiti": False,
+                },
+            )
+            assert launch.status_code == 200
+            tid1 = launch.json()["task_ids"][0]
+
+            for _ in range(80):
+                t = client.get(f"/api/tasks/{tid1}").json()
+                if t["status"] in ("completed", "failed", "cancelled"):
+                    break
+                time.sleep(0.1)
+            assert client.get(f"/api/tasks/{tid1}").json()["status"] == "completed"
+
+            # Nonexistent task restart returns 404
+            assert client.post("/api/tasks/nonexistent-task/restart").status_code == 404
+
+            # Restart completed task cleanly
+            rst = client.post(f"/api/tasks/{tid1}/restart")
+            assert rst.status_code == 200
+            tid2 = rst.json()["new_task_id"]
+            assert tid2 and tid2 != tid1
+
+            for _ in range(80):
+                t2 = client.get(f"/api/tasks/{tid2}").json()
+                if t2["status"] in ("completed", "failed", "cancelled"):
+                    break
+                time.sleep(0.1)
+            assert client.get(f"/api/tasks/{tid2}").json()["status"] == "completed"
+
+            # Moderate concurrent workload (5 simultaneous scans bounded by max_concurrent_tasks=2)
+            isolated_container.task_engine.set_max_concurrency(2)
+            concurrent_ids = []
+            for idx in range(5):
+                resp = client.post(
+                    "/api/scans/mode3",
+                    json={
+                        "project_id": pid,
+                        "raw_urls": f"http://127.0.0.1:{port}/app{idx}",
+                        "run_dir_discovery": False,
+                        "run_nuclei": False,
+                        "run_katana": False,
+                        "run_wapiti": False,
+                        "run_offat_spec": False,
+                        "run_dns_tls_audit": False,
+                    },
+                )
+                assert resp.status_code == 200
+                concurrent_ids.extend(resp.json()["task_ids"])
+
+            for _ in range(300):
+                statuses = [client.get(f"/api/tasks/{cid}").json()["status"] for cid in concurrent_ids]
+                if all(s in ("completed", "failed", "cancelled") for s in statuses):
+                    break
+                time.sleep(0.1)
+            final_tasks = [client.get(f"/api/tasks/{cid}").json() for cid in concurrent_ids]
+            assert all(t["status"] == "completed" for t in final_tasks), [(t["id"], t["status"], t.get("error_message")) for t in final_tasks]
+    finally:
+        server.shutdown()
+        server.server_close()

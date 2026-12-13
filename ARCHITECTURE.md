@@ -1,4 +1,4 @@
-# Architecture Overview (v1.1.0)
+# Architecture Overview (v1.2.0)
 
 ## Modular Native & Dockerized Design
 

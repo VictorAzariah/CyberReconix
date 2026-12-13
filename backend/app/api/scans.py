@@ -423,6 +423,16 @@ async def api_cancel_task(task_id: str, request: Request) -> Dict[str, Any]:
     return {"task_id": task_id, "cancelled": await request.app.state.container.task_engine.cancel_task(task_id)}
 
 
+@router.post("/tasks/{task_id}/restart")
+async def api_restart_task(task_id: str, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.orchestrator.restart_task(task_id)
+    except ValueError as exc:
+        msg = str(exc)
+        status = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=status, detail=msg)
+
+
 @router.post("/tasks/global/pause")
 async def api_global_pause(request: Request) -> Dict[str, Any]:
     count = request.app.state.container.task_engine.global_pause()

@@ -139,7 +139,7 @@ export function App() {
             <OctagonX className="w-3.5 h-3.5" /> Emergency Stop All
           </button>
           <div className="flex items-center justify-between px-1 text-[10px]">
-            <span>v{health.version || '1.1.0'}</span>
+            <span>v{health.version || '1.2.0'}</span>
             <span>{health.os?.install_mode || 'direct'} &bull; {health.os?.db_backend || 'sqlite'}</span>
           </div>
         </div>

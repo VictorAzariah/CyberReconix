@@ -213,36 +213,39 @@ def _run_restore(target: str) -> int:
         return 1
 
 
+def _pid_file_path() -> Path:
+    custom_data = os.environ.get("CYBERRECONIX_DATA_DIR")
+    base = Path(custom_data).resolve() if custom_data else PID_FILE_PATH.parent
+    return base / "cyberreconix.pid"
+
+
 def _stop_cyberreconix(*, docker: bool = False) -> int:
     compose_file = PROJECT_ROOT / "docker-compose.yml"
-    if docker or (not PID_FILE_PATH.is_file() and compose_file.is_file() and shutil.which("docker")):
-        docker_bin = shutil.which("docker")
-        if docker and docker_bin and compose_file.is_file():
+    docker_bin = shutil.which("docker")
+    if docker:
+        if docker_bin and compose_file.is_file():
             proc = subprocess.run([docker_bin, "compose", "-f", str(compose_file), "down"], check=False)
             return proc.returncode
+        print("Docker CLI or docker-compose.yml not found; cannot stop Docker Compose stack.")
+        return 1
 
-    if PID_FILE_PATH.is_file():
+    pid_path = _pid_file_path()
+    if pid_path.is_file():
         try:
-            pid = int(PID_FILE_PATH.read_text(encoding="utf-8").strip())
+            pid = int(pid_path.read_text(encoding="utf-8").strip())
             if platform.system() == "Windows":
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
             else:
                 os.kill(pid, signal.SIGTERM)
-            PID_FILE_PATH.unlink(missing_ok=True)
+            pid_path.unlink(missing_ok=True)
             print(f"Stopped CyberReconix background server (PID {pid}).")
             return 0
         except Exception as exc:
-            print(f"[WARN] Could not stop PID from {PID_FILE_PATH}: {exc}")
-            PID_FILE_PATH.unlink(missing_ok=True)
+            print(f"[WARN] Could not stop PID from {pid_path}: {exc}")
+            pid_path.unlink(missing_ok=True)
             return 1
 
-    if compose_file.is_file() and shutil.which("docker"):
-        proc = subprocess.run(["docker", "compose", "-f", str(compose_file), "down"], capture_output=True, text=True, check=False)
-        if proc.returncode == 0:
-            print("Stopped CyberReconix Docker Compose stack.")
-            return 0
-
-    print("No running CyberReconix local daemon or Docker Compose stack detected.")
+    print("No running CyberReconix local daemon detected (pass --docker to stop Docker Compose).")
     return 0
 
 
@@ -260,12 +263,14 @@ def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: boo
                 webbrowser.open("http://127.0.0.1:3000")
         return proc.returncode
 
+    pid_path = _pid_file_path()
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
     url = f"http://{host}:{port}"
     if daemon:
         cmd = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", host, "--port", str(port)]
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
-        log_path = PID_FILE_PATH.parent / "daemon.log"
+        log_path = pid_path.parent / "daemon.log"
         popen_kwargs: Dict[str, Any] = {}
         if platform.system() == "Windows":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
@@ -280,10 +285,10 @@ def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: boo
                 stderr=subprocess.STDOUT,
                 **popen_kwargs,
             )
-        PID_FILE_PATH.write_text(str(proc.pid), encoding="utf-8")
+        pid_path.write_text(str(proc.pid), encoding="utf-8")
         time.sleep(1.0)
         if proc.poll() is not None:
-            PID_FILE_PATH.unlink(missing_ok=True)
+            pid_path.unlink(missing_ok=True)
             tail = log_path.read_text(encoding="utf-8", errors="ignore")[-400:]
             print(f"[ERROR] Daemon exited immediately ({proc.returncode}): {tail}", file=sys.stderr)
             return 1
@@ -292,7 +297,7 @@ def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: boo
             webbrowser.open(url)
         return 0
 
-    PID_FILE_PATH.write_text(str(os.getpid()), encoding="utf-8")
+    pid_path.write_text(str(os.getpid()), encoding="utf-8")
     try:
         import uvicorn
         print(f"Starting {APP_NAME} v{APP_VERSION} ({detect_install_mode()}) at {url}")
@@ -300,7 +305,7 @@ def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: boo
             webbrowser.open(url)
         uvicorn.run("app.main:app", host=host, port=port, reload=False, log_level="info")
     finally:
-        PID_FILE_PATH.unlink(missing_ok=True)
+        pid_path.unlink(missing_ok=True)
     return 0
 
 

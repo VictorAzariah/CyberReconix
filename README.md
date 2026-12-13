@@ -1,4 +1,4 @@
-# CyberReconix v1.1.0
+# CyberReconix v1.2.0
 
 **Self-Hosted Attack Surface Discovery & Security Assessment Platform**
 
@@ -21,7 +21,7 @@ CyberReconix is a pitch-black, self-hosted security assessment platform built fo
 - **Deep Multi-Protocol Network Assessment**: 20 non-destructive protocol probes across Windows/AD (`SMB`, `RPC`, `LDAP/LDAPS`, `RDP NLA`, `WinRM`), Linux (`SSH`, `FTP`, `NFS`, `RPCBind`, `Telnet`, `VNC RFB`, explicit `SNMP`), Databases (`MySQL`, `PostgreSQL`, `MSSQL`, `MongoDB`, `Redis`, `Elasticsearch`, `Memcached`), Messaging (`SMTP`, `POP3/IMAP`, `MQTT`, `AMQP`, `SIP`), and Container/Infra HTTP APIs (`Docker`, `Kubernetes`) on ANY port.
 - **Pre-Scan Checklist, Scan Profiles & Custom Command Builder**: Interactive tool checklist, saved scan profiles, and validated argument-array command previews.
 - **Deterministic Rule-Based Severity + Optional 3-Mode AI**: Evidence, CVSS, confidence, and OWASP Top 10 / CWE rules drive severity without AI. Optional support for **OpenRouter**, **Ollama**, and lightweight **`qwen3.5:2b`**, plus Master AI Disable switch.
-- **Unified CLI & Lifecycle Operations**: `cyberreconix --start`, `--stop`, `--doctor`, `--check-tool-status`, `--update`, `--update-tools`, `--backup`, `--restore`, and project/scan-level **HTML / DOCX / PDF** exports.
+- **Unified CLI & Lifecycle Operations**: `cyberreconix --start`, `--stop`, `--doctor`, `--check-tool-status`, `--update`, `--update-tools`, `--backup`, `--restore`, individual scan **Restart** (`POST /api/tasks/{id}/restart`), and project/scan-level **HTML / DOCX / PDF** exports.
 
 ## Quick Start
 
@@ -96,6 +96,7 @@ docker exec cyberreconix-postgres pg_dump -U cyberreconix cyberreconix > cyberre
 - [CLI Reference](CLI_REFERENCE.md)
 - [Update, Backup & Restore Guide](UPDATE_GUIDE.md)
 - [Testing & Verification Matrix](TESTING.md)
+- [Automated Test Report](TEST_REPORT.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
 - [Architecture](ARCHITECTURE.md)
 - [Tool Inventory](TOOL_INVENTORY.md)
