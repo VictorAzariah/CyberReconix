@@ -1,4 +1,5 @@
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'informational'
+export type RiskLevel = 'low' | 'medium' | 'high'
 export type FindingStatus =
   | 'new'
   | 'open'
@@ -90,6 +91,12 @@ export interface Finding {
   title: string
   description: string
   technical_impact?: string
+  likelihood?: string
+  reproduction_summary?: string
+  evidence_source_type?: string
+  http_request_excerpt?: string
+  http_response_excerpt?: string
+  finding_category?: string
   severity: Severity
   confidence: string
   cve: string
@@ -137,6 +144,11 @@ export interface ScanTask {
   created_at: string
   started_at?: string | null
   finished_at?: string | null
+  risk_level?: RiskLevel
+  module?: string
+  pid?: number | null
+  memory_mb?: number
+  cpu_percent?: number
 }
 
 export interface OverviewData {
@@ -297,6 +309,7 @@ export interface BurpConfig {
   has_api_key: boolean
   api_key_preview: string
   detected_install: { installed: boolean; install_path: string; version: string; edition: string }
+  capabilities?: { edition: string; community_mode?: boolean; active_scan_supported?: boolean; rest_api_supported?: boolean; proxy_supported?: boolean; limitations_notice?: string; notes?: string[] }
 }
 
 export interface DiscoveredPortRecord {
@@ -370,6 +383,9 @@ export interface DockerStatus {
 
 export interface AIConfigPublic {
   master_ai_disabled: boolean
+  local_ai_only?: boolean
+  privacy_mode?: string
+  ollama_binary_detected?: boolean
   provider: 'none' | 'openrouter' | 'ollama' | 'builtin_qwen'
   openrouter_has_key: boolean
   openrouter_key_masked: string | null
@@ -396,4 +412,48 @@ export interface GlobalSettings {
   tool_paths: Record<string, string>
   report_organization: string
   github_repo: string
+}
+
+export interface RiskPlanSummary {
+  level: RiskLevel
+  label: string
+  module: string
+  description: string
+  operational_impact: string
+  nmap_timing: string
+  nmap_rate_pps: number
+  nuclei_mode: string
+  nuclei_tags: string[]
+  nuclei_exclude_tags: string[]
+  nuclei_rate_limit: number
+  max_target_concurrency: number
+  requires_explicit_confirmation: boolean
+  tools_activated: string[]
+}
+
+export interface ScheduledScan {
+  id: string
+  project_id: string
+  name: string
+  module: string
+  interval_minutes: number
+  risk_level: RiskLevel
+  config: Record<string, unknown>
+  enabled: boolean
+  last_run_at: string
+  next_run_at: string
+  created_at: string
+}
+
+export interface ApiAssessmentRecord {
+  id: string
+  project_id: string
+  assessment_run_id: string
+  spec_type: string
+  base_url: string
+  auth_mode: string
+  endpoints_count: number
+  endpoints: Array<{ method: string; path: string; url: string; parameters?: string[]; requires_auth?: boolean; source?: string }>
+  findings_count: number
+  created_at: string
 }

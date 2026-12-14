@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Building2, Check, HelpCircle, Network, Play, XCircle } from 'lucide-react'
+import { Building2, Check, GitCompare, HelpCircle, Network, Play, ShieldAlert, Upload, XCircle } from 'lucide-react'
 import { api } from '../api/client'
 import { AssetGraph } from '../components/AssetGraph'
-import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
+import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
 import { VerificationBadge } from '../components/Badges'
-import type { Asset } from '../types'
+import type { AssessmentRun, Asset, RiskLevel } from '../types'
 
 export function RedTeamPage({
   selectedProjectId,
@@ -28,6 +28,23 @@ export function RedTeamPage({
   const [subDomain, setSubDomain] = useState('')
   const [subActiveWl, setSubActiveWl] = useState(false)
   const [subApproval, setSubApproval] = useState(false)
+  const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
+  const [approveHighRisk, setApproveHighRisk] = useState(false)
+
+  // Optional BloodHound AD recon & import
+  const [bhStatus, setBhStatus] = useState<Record<string, unknown> | null>(null)
+  const [bhDomain, setBhDomain] = useState('')
+  const [bhNs, setBhNs] = useState('')
+  const [bhUser, setBhUser] = useState('')
+  const [bhPass, setBhPass] = useState('')
+  const [bhApprove, setBhApprove] = useState(false)
+  const [bhMsg, setBhMsg] = useState('')
+
+  // Historical Scan Diff
+  const [runs, setRuns] = useState<AssessmentRun[]>([])
+  const [runA, setRunA] = useState('')
+  const [runB, setRunB] = useState('')
+  const [diffResult, setDiffResult] = useState<Record<string, unknown> | null>(null)
 
   const [unverified, setUnverified] = useState<Asset[]>([])
   const [graph, setGraph] = useState<{
@@ -39,12 +56,21 @@ export function RedTeamPage({
   const loadReconSurface = async () => {
     if (!selectedProjectId) return
     try {
-      const [g, uv] = await Promise.all([
+      const [g, uv, proj, bhs] = await Promise.all([
         api.getAssetGraph(selectedProjectId),
         api.listAssets({ project_id: selectedProjectId, verification_status: 'unverified' }),
+        api.getProject(selectedProjectId),
+        api.getBloodHoundStatus().catch(() => null),
       ])
       setGraph(g)
       setUnverified(uv)
+      const rList = proj.runs || []
+      setRuns(rList)
+      if (rList.length >= 2) {
+        setRunA(rList[1].id)
+        setRunB(rList[0].id)
+      }
+      setBhStatus(bhs)
     } catch {
       // ignore
     }
@@ -60,7 +86,7 @@ export function RedTeamPage({
         <div>
           <h1 className="text-xl font-semibold text-zinc-100">Red Team Reconnaissance &amp; Attack Surface Intel</h1>
           <p className="text-xs text-zinc-400">
-            9-Stage external attack surface inventory powered by bundled EndpointGalaxy v4.2.0, passive CT logs, cloud CNAME correlation, and strict asset review gating.
+            9-Stage external attack surface inventory powered by bundled EndpointGalaxy v4.3.0, passive CT logs, cloud CNAME correlation, and strict asset review gating.
           </p>
         </div>
         <ProjectProfileToolbar
@@ -72,6 +98,14 @@ export function RedTeamPage({
       </div>
 
       <PreScanChecklistPanel show={showChecklist} filterIds={['endpoint_galaxy_passive', 'subdomain_wordlist']} onOpenHelp={onOpenHelp} />
+
+      <RiskSelectorPanel
+        module="redteam"
+        riskLevel={riskLevel}
+        onChangeRisk={setRiskLevel}
+        approveHighRisk={approveHighRisk}
+        onChangeApproveHighRisk={setApproveHighRisk}
+      />
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
 
@@ -137,6 +171,8 @@ export function RedTeamPage({
                   approve_active_recon: rtActiveApprove,
                   run_network_audit: rtNetAudit,
                   run_web_assessment: rtWebAudit,
+                  risk_level: riskLevel,
+                  approve_high_risk_intrusive: approveHighRisk,
                 })
                 onLaunched()
               } catch (e) {
@@ -225,6 +261,116 @@ export function RedTeamPage({
       )}
 
       {selectedProjectId && <AssetGraph nodes={graph.nodes} edges={graph.edges} />}
+
+      {/* Optional BloodHound & bloodhound-python AD Reconnaissance */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
+              <ShieldAlert className="w-4 h-4 text-red-400" /> Optional BloodHound / AD Collector
+            </h3>
+            <span className="text-[11px] text-zinc-400">
+              bloodhound-python: {((bhStatus?.bloodhound_python as { installed?: boolean } | undefined)?.installed) ? 'Installed' : 'Not Installed (Optional)'}
+            </span>
+          </div>
+          <p className="text-zinc-400">
+            Explicitly authorization-gated Active Directory collection &amp; BloodHound JSON/ZIP analysis (never auto-started).
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <input value={bhDomain} onChange={(e) => setBhDomain(e.target.value)} placeholder="AD Domain (corp.local)" className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            <input value={bhNs} onChange={(e) => setBhNs(e.target.value)} placeholder="DC Nameserver IP (Optional)" className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            <input value={bhUser} onChange={(e) => setBhUser(e.target.value)} placeholder="Test AD Username (Optional)" className="p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100" />
+            <input type="password" value={bhPass} onChange={(e) => setBhPass(e.target.value)} placeholder="Password (Not Logged)" className="p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100" />
+          </div>
+          <label className="flex items-center gap-2 text-amber-300">
+            <input type="checkbox" checked={bhApprove} onChange={(e) => setBhApprove(e.target.checked)} />
+            Confirm explicit AD collection scope &amp; authorization
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              disabled={!selectedProjectId || !bhDomain.trim() || !bhApprove}
+              onClick={async () => {
+                setErr('')
+                try {
+                  await api.launchBloodHound({
+                    project_id: selectedProjectId,
+                    domain: bhDomain.trim(),
+                    nameserver: bhNs.trim(),
+                    username: bhUser.trim(),
+                    password: bhPass,
+                    explicit_authorization: bhApprove,
+                  })
+                  onLaunched()
+                } catch (e) {
+                  setErr((e as Error).message)
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-red-800 hover:bg-red-700 disabled:opacity-50 text-white font-semibold"
+            >
+              <Play className="w-3 h-3" /> Collect AD Data
+            </button>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#101010] border border-zinc-700 text-cyan-300 cursor-pointer">
+              <Upload className="w-3 h-3" /> Import BloodHound JSON / ZIP
+              <input
+                type="file"
+                accept=".json,.zip"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0]
+                  if (!file || !selectedProjectId) return
+                  try {
+                    const r = await api.importBloodHoundFile(selectedProjectId, file)
+                    setBhMsg(`Imported ${r.files_parsed} file(s); created ${r.findings_created} AD findings.`)
+                  } catch (ex) {
+                    setErr((ex as Error).message)
+                  }
+                }}
+              />
+            </label>
+          </div>
+          {bhMsg && <div className="text-emerald-300">{bhMsg}</div>}
+        </div>
+
+        {/* Historical Scan Comparison Diff */}
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-3">
+          <div className="flex items-center gap-1.5 font-semibold text-sm text-zinc-100">
+            <GitCompare className="w-4 h-4 text-cyan-400" /> Historical Scan Comparison (Diff)
+          </div>
+          <p className="text-zinc-400">Compare two assessment runs within this project to identify new ports, assets, and resolved findings.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <select value={runA} onChange={(e) => setRunA(e.target.value)} className="p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100">
+              <option value="">Baseline Run A...</option>
+              {runs.map((r) => <option key={r.id} value={r.id}>{r.mode} ({r.started_at.slice(0, 16)})</option>)}
+            </select>
+            <select value={runB} onChange={(e) => setRunB(e.target.value)} className="p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100">
+              <option value="">Comparison Run B...</option>
+              {runs.map((r) => <option key={r.id} value={r.id}>{r.mode} ({r.started_at.slice(0, 16)})</option>)}
+            </select>
+          </div>
+          <button
+            disabled={!selectedProjectId || !runA || !runB}
+            onClick={async () => {
+              const d = await api.getProjectDiff(selectedProjectId, runA, runB)
+              setDiffResult(d)
+            }}
+            className="px-3.5 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
+          >
+            Compare Selected Runs
+          </button>
+          {diffResult && (
+            <div className="p-2.5 rounded bg-[#050505] border border-zinc-800 space-y-1 text-[11px]">
+              <div>
+                New Findings: <strong className="text-red-300">{String(diffResult.new_findings_count)}</strong> &bull;{' '}
+                Resolved: <strong className="text-emerald-300">{String(diffResult.resolved_findings_count)}</strong> &bull;{' '}
+                New Ports: <strong className="text-cyan-300">{String(diffResult.new_ports_count)}</strong>
+              </div>
+              {Array.isArray(diffResult.new_assets) && diffResult.new_assets.length > 0 && (
+                <div className="text-zinc-400">New Assets: {(diffResult.new_assets as string[]).join(', ')}</div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
       <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="endpointgalaxy" defaultTarget="lab.local" onOpenHelp={onOpenHelp} />
     </div>

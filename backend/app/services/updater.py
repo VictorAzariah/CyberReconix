@@ -233,7 +233,24 @@ class UpdaterService:
                 "error": redact_secrets(f"Update check failed: {exc}"),
             }
 
-    async def apply_git_update(self, *, docker: bool = False, target_tag: Optional[str] = None) -> Dict[str, Any]:
+    @staticmethod
+    def _pip_upgrade_flags(break_system_packages: bool) -> List[str]:
+        """Append --break-system-packages ONLY when explicitly requested on non-venv Linux hosts."""
+        if not break_system_packages:
+            return []
+        import platform as _plat
+        in_venv = getattr(sys, "prefix", "") != getattr(sys, "base_prefix", "")
+        if _plat.system() != "Linux" or in_venv:
+            return []
+        return ["--break-system-packages"]
+
+    async def apply_git_update(
+        self,
+        *,
+        docker: bool = False,
+        target_tag: Optional[str] = None,
+        break_system_packages: bool = False,
+    ) -> Dict[str, Any]:
         """
         Safely upgrade CyberReconix across Direct Python, setup.py/pip, or Docker Compose modes:
         - Preserves config, DB, screenshots, evidence, and reports via SHA-256 backup
@@ -252,8 +269,9 @@ class UpdaterService:
             ref = f"@v{target_tag.lstrip('vV')}" if target_tag else ""
             pkg_url = f"git+https://github.com/{slug}.git{ref}"
             try:
+                pip_cmd = [sys.executable, "-m", "pip", "install", "--upgrade", *self._pip_upgrade_flags(break_system_packages), pkg_url]
                 proc = await asyncio.create_subprocess_exec(
-                    sys.executable, "-m", "pip", "install", "--upgrade", pkg_url,
+                    *pip_cmd,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 )
                 out, err = await proc.communicate()
@@ -323,8 +341,9 @@ class UpdaterService:
             # Refresh Python requirements safely in current interpreter
             req_file = PROJECT_ROOT / "requirements.txt"
             if req_file.is_file() and not DOCKER_MODE:
+                req_cmd = [sys.executable, "-m", "pip", "install", "-r", str(req_file), "--quiet", *self._pip_upgrade_flags(break_system_packages)]
                 pip_p = await asyncio.create_subprocess_exec(
-                    sys.executable, "-m", "pip", "install", "-r", str(req_file), "--quiet",
+                    *req_cmd,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 )
                 await pip_p.communicate()

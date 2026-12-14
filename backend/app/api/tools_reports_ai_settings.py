@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -102,6 +103,77 @@ async def api_toggle_tool_enabled(
     return {"tool": tool_name, "enabled": enabled}
 
 
+@tools_router.get("/wpscan/key")
+async def api_get_wpscan_key_status(request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    has_key = c.vault.has_secret("wpscan_api_key")
+    status_meta = c.db.get_setting("wpscan_key_status", {}) or {}
+    return {
+        "configured": has_key,
+        "masked_key": c.vault.mask_secret("wpscan_api_key") if has_key else None,
+        "valid": status_meta.get("valid"),
+        "plan": status_meta.get("plan", ""),
+        "requests_remaining": status_meta.get("requests_remaining"),
+        "checked_at": status_meta.get("checked_at", ""),
+    }
+
+
+@tools_router.put("/wpscan/key")
+async def api_set_wpscan_key(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    c = request.app.state.container
+    key_val = str(payload.get("api_key") or "").strip()
+    if not key_val or len(key_val) < 12:
+        raise HTTPException(status_code=400, detail="A valid WPScan API token (>= 12 chars) is required.")
+    c.vault.set_secret("wpscan_api_key", key_val)
+    c.db.set_setting("wpscan_key_status", {"valid": None, "plan": "", "requests_remaining": None, "checked_at": ""})
+    c.db.log_activity("wpscan_key_updated", "WPScan API key updated inside SecretVault (value masked).", actor="user")
+    return await api_get_wpscan_key_status(request)
+
+
+@tools_router.delete("/wpscan/key")
+async def api_delete_wpscan_key(request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    c.vault.delete_secret("wpscan_api_key")
+    c.db.set_setting("wpscan_key_status", {})
+    c.db.log_activity("wpscan_key_deleted", "WPScan API key removed from SecretVault.", actor="user")
+    return await api_get_wpscan_key_status(request)
+
+
+@tools_router.post("/wpscan/key/test")
+async def api_test_wpscan_key(request: Request) -> Dict[str, Any]:
+    import httpx
+    from app.core.database import utcnow_iso
+    from app.core.security import redact_secrets
+
+    c = request.app.state.container
+    key_val = c.vault.get_secret("wpscan_api_key")
+    if not key_val:
+        raise HTTPException(status_code=400, detail="WPScan API key is not configured.")
+    now = utcnow_iso()
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                "https://wpscan.com/api/v3/status",
+                headers={"Authorization": f"Token token={key_val}"},
+            )
+        if resp.status_code == 200:
+            data = resp.json() if resp.text else {}
+            status_obj = {
+                "valid": True,
+                "plan": str(data.get("plan", "configured")),
+                "requests_remaining": data.get("requests_remaining"),
+                "checked_at": now,
+            }
+            c.db.set_setting("wpscan_key_status", status_obj)
+            return {**(await api_get_wpscan_key_status(request)), "error": None}
+        status_obj = {"valid": False, "plan": "", "requests_remaining": 0, "checked_at": now}
+        c.db.set_setting("wpscan_key_status", status_obj)
+        return {**(await api_get_wpscan_key_status(request)), "error": f"WPScan API returned HTTP {resp.status_code}"}
+    except Exception as exc:
+        err = redact_secrets(str(exc), [key_val])
+        return {**(await api_get_wpscan_key_status(request)), "valid": False, "error": err}
+
+
 @tools_router.get("/{tool_name}")
 async def api_check_single_tool(tool_name: str, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
@@ -115,32 +187,38 @@ async def api_check_single_tool(tool_name: str, request: Request) -> Dict[str, A
 
 @docker_router.get("/status")
 async def api_docker_status(request: Request) -> Dict[str, Any]:
-    return request.app.state.container.docker.get_status()
+    return await asyncio.to_thread(request.app.state.container.docker.get_status)
 
 
 @docker_router.get("/logs/{container_name}")
 async def api_docker_logs(container_name: str, request: Request, tail: int = 120) -> Dict[str, Any]:
-    return request.app.state.container.docker.get_logs(container_name, tail=tail)
+    return await asyncio.to_thread(request.app.state.container.docker.get_logs, container_name, tail=tail)
 
 
 @docker_router.post("/restart/{container_name}")
 async def api_docker_restart(container_name: str, request: Request) -> Dict[str, Any]:
-    return request.app.state.container.docker.restart_container(container_name)
+    return await asyncio.to_thread(request.app.state.container.docker.restart_container, container_name)
 
 
 @reports_router.get("/projects/{project_id}/reports/{fmt}")
-async def api_download_report(project_id: str, fmt: str, request: Request, run_id: Optional[str] = None) -> FileResponse:
+async def api_download_report(
+    project_id: str,
+    fmt: str,
+    request: Request,
+    run_id: Optional[str] = None,
+    module: Optional[str] = None,
+) -> FileResponse:
     c = request.app.state.container
     fmt_l = fmt.lower().strip()
     try:
         if fmt_l == "html":
-            path = c.reports.generate_html(project_id, run_id=run_id)
+            path = c.reports.generate_html(project_id, run_id=run_id, module=module)
             media = "text/html"
         elif fmt_l == "docx":
-            path = c.reports.generate_docx(project_id, run_id=run_id)
+            path = c.reports.generate_docx(project_id, run_id=run_id, module=module)
             media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         elif fmt_l == "pdf":
-            path = c.reports.generate_pdf(project_id, run_id=run_id)
+            path = c.reports.generate_pdf(project_id, run_id=run_id, module=module)
             media = "application/pdf"
         else:
             raise HTTPException(status_code=400, detail="Unsupported format. Choose html, docx, or pdf.")
@@ -148,6 +226,25 @@ async def api_download_report(project_id: str, fmt: str, request: Request, run_i
         raise HTTPException(status_code=404, detail=str(exc))
 
     return FileResponse(path=str(path), filename=path.name, media_type=media)
+
+
+@reports_router.post("/projects/{project_id}/capture-screenshot")
+async def api_capture_endpoint_screenshot(project_id: str, request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    c = request.app.state.container
+    target_url = str(payload.get("url") or "").strip()
+    finding_id = str(payload.get("finding_id") or "").strip()
+    if not target_url:
+        raise HTTPException(status_code=400, detail="Target URL is required for screenshot capture.")
+    chk = c.scope_engine.check_target(project_id, target_url, "web_assessment")
+    if not chk.allowed:
+        raise HTTPException(status_code=400, detail=chk.reason)
+    res = await c.reports.capture_authorized_screenshot(project_id, target_url, finding_id=finding_id)
+    return res
+
+
+@ai_router.get("/status")
+async def api_get_ai_privacy_status(request: Request) -> Dict[str, Any]:
+    return await request.app.state.container.ai.get_privacy_status()
 
 
 @ai_router.get("/config")

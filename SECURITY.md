@@ -1,15 +1,16 @@
-# Security Policy
+# Security Policy (`v2.0.0`)
 
 ## Authorized Use & Guardrails
 
 CyberReconix is strictly intended for authorized security assessments on owned assets or targets with explicit written permission.
 
-1. **Localhost Binding**: Frontend and backend services bind to `127.0.0.1` by default (`127.0.0.1:3000` and `127.0.0.1:8742`).
-2. **Scope Enforcement**: Every active scan checks target IP/CIDR/domain allowlists, overriding exclusions, permitted categories, and UTC testing windows before execution.
-3. **Least-Privilege Docker Workers**: Only `worker-network` receives `NET_RAW` and `NET_ADMIN` capabilities; no containers run in unrestricted `privileged` mode.
-4. **Excluded High-Risk Modules**: Automated password brute-forcing (`Hydra`, `Medusa`, XML-RPC password attacks), SQL injection exploit automation (`SQLMap`), lateral movement (`NetExec`), 403 bypasses, denial-of-service tests, and LFI/exploit payload wordlists are excluded by design.
-5. **Credential & Secret Hygiene**: Optional OpenRouter API keys are encrypted in the OS credential vault (Windows DPAPI or `0o600` POSIX permissions), never stored in browser `localStorage`, and automatically redacted from logs, console output, and exported reports.
+1. **Localhost Binding**: Frontend (`127.0.0.1:3000`) and backend (`127.0.0.1:8742`) bind to loopback by default.
+2. **Scope Enforcement**: Every scan validates IP/CIDR/domain allowlists, overriding exclusions, permitted categories, and UTC testing windows before running.
+3. **Least-Privilege Docker Workers**: Only `worker-network` receives `NET_RAW` and `NET_ADMIN` capabilities; no container runs in unrestricted `privileged` mode.
+4. **Excluded High-Risk Actions**: Automated password guessing (`Hydra`, `Medusa`, XML-RPC credential spraying), destructive SQLMap/Ghauri flags (`--dump`, `--os-shell`, `--sql-shell`), DoS tests, and unsolicited AD or subdomain enumeration are blocked or require separate explicit authorization.
+5. **Credential & Secret Hygiene**: OpenRouter keys, WPScan API keys, and Burp REST keys are stored in the OS credential vault (`SecretVault`: Windows DPAPI or POSIX `0o600`), masked in the UI, scrubbed from AI prompts/logs/reports, and never committed to Git.
+6. **Local AI Only Privacy Mode**: Enabled by default (`local_ai_only=True`) to block external cloud LLM calls unless explicitly turned off by the operator.
 
 ## Reporting Vulnerabilities
 
-Please report any security issues in CyberReconix privately via GitHub Security Advisories on `VictorAzariah/CyberReconix`.
+Report any security defects privately via GitHub Security Advisories on `VictorAzariah/CyberReconix`.

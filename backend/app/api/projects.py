@@ -2,14 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import tempfile
 import uuid
-from typing import Any, Dict, List
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
 
+from app.adapters.bloodhound_adapter import parse_bloodhound_directory_or_zip
+from app.config import APP_VERSION
 from app.core.database import row_to_dict, rows_to_dicts, utcnow_iso
-from app.models.schemas import ProjectCreate, ProjectUpdate, ScanProfileCreate, ScopePolicy
+from app.models.schemas import (
+    ApiAssessmentRequest,
+    CloudScanRequest,
+    Mode1ScanRequest,
+    Mode3ScanRequest,
+    NetworkAuditRequest,
+    ProjectCreate,
+    ProjectUpdate,
+    RedTeamReconRequest,
+    ScanProfileCreate,
+    ScheduleCreateRequest,
+    ScopePolicy,
+)
 
 router = APIRouter(prefix="/api", tags=["projects"])
 
@@ -59,7 +76,7 @@ async def get_overview(request: Request) -> Dict[str, Any]:
     for r in sev_rows:
         sev_map[r["severity"]] = r["cnt"]
 
-    docker_info = c.docker.get_status()
+    docker_info = await asyncio.to_thread(c.docker.get_status)
     tools_info = await c.tool_manager.check_all(include_env_probes=False)
     installed_tools = sum(1 for t in tools_info["tools"] if t["installed"])
     containers = docker_info.get("containers") or []
@@ -116,7 +133,7 @@ async def get_overview(request: Request) -> Dict[str, Any]:
             "resources": docker_info.get("resources", {}),
         },
         "latest_updates": {
-            "installed_version": "1.0.0",
+            "installed_version": APP_VERSION,
             "repo": c.updater.get_repo_slug(),
             "backups_count": len(c.updater.list_backups()),
         },
@@ -269,3 +286,121 @@ async def delete_scan_profile(profile_id: str, request: Request) -> Dict[str, st
     with c.db.connection() as conn:
         conn.execute("DELETE FROM scan_profiles WHERE id = ?", (profile_id,))
     return {"status": "deleted", "id": profile_id}
+
+
+@router.get("/projects/{project_id}/diff")
+async def get_project_scan_diff(project_id: str, run_a: str, run_b: str, request: Request) -> Dict[str, Any]:
+    return request.app.state.container.db.compute_scan_diff(project_id, run_a, run_b)
+
+
+@router.post("/projects/{project_id}/bloodhound/import")
+async def import_bloodhound_data(
+    project_id: str,
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+) -> Dict[str, Any]:
+    c = request.app.state.container
+    with tempfile.TemporaryDirectory(prefix="cyberreconix_bh_import_") as tmpdir:
+        tmp_path = Path(tmpdir)
+        if file is not None:
+            raw_bytes = await file.read()
+            fname = Path(file.filename or "bloodhound.json").name
+            dest = tmp_path / fname
+            dest.write_bytes(raw_bytes)
+            parsed = parse_bloodhound_directory_or_zip(str(dest if fname.lower().endswith(".zip") else tmp_path))
+        else:
+            body_bytes = await request.body()
+            if not body_bytes.strip():
+                raise HTTPException(status_code=400, detail="Provide a BloodHound ZIP/JSON file upload.")
+            (tmp_path / "uploaded_users.json").write_bytes(body_bytes)
+            parsed = parse_bloodhound_directory_or_zip(str(tmp_path))
+
+    created = 0
+    for bf in parsed.get("findings") or []:
+        c.findings_service.upsert_finding(
+            project_id=project_id,
+            asset=f"ad-project:{project_id}",
+            service="active-directory",
+            title=bf["title"],
+            description=bf["description"],
+            severity=bf["severity"],
+            confidence=bf["confidence"],
+            cwe=bf.get("cwe", ""),
+            evidence=bf["evidence"],
+            affected_endpoint="Active Directory Collection Import",
+            detection_tool="bloodhound_import",
+            assessment_method="BloodHound JSON/ZIP Collection Analysis",
+            recommended_fix=bf["recommended_fix"],
+            finding_category="redteam_ad",
+        )
+        created += 1
+    return {"status": "imported", "files_parsed": parsed.get("files_parsed", 0), "counts": parsed.get("counts", {}), "findings_created": created}
+
+
+@router.get("/schedules")
+async def api_list_schedules(request: Request, project_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    return request.app.state.container.db.list_schedules(project_id=project_id)
+
+
+@router.post("/schedules")
+async def api_create_schedule(payload: ScheduleCreateRequest, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    with c.db.connection() as conn:
+        proj = conn.execute("SELECT id FROM projects WHERE id = ?", (payload.project_id,)).fetchone()
+        if not proj:
+            raise HTTPException(status_code=404, detail="Project not found")
+    return c.db.create_schedule(
+        project_id=payload.project_id,
+        name=payload.name,
+        module=payload.module,
+        interval_minutes=payload.interval_minutes,
+        risk_level=payload.risk_level,
+        config=payload.config,
+    )
+
+
+@router.post("/schedules/{schedule_id}/toggle")
+async def api_toggle_schedule(schedule_id: str, request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    row = request.app.state.container.db.toggle_schedule(schedule_id, bool(payload.get("enabled", True)))
+    if not row:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    return row
+
+
+@router.post("/schedules/{schedule_id}/run-now")
+async def api_run_schedule_now(schedule_id: str, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    sched = c.db.get_schedule(schedule_id)
+    if not sched:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    cfg = dict(sched.get("config") or {})
+    cfg.setdefault("project_id", sched["project_id"])
+    cfg.setdefault("risk_level", sched.get("risk_level") or "low")
+    mod = sched["module"]
+    try:
+        if mod == "mode1_ip":
+            res = c.orchestrator.launch_mode1(Mode1ScanRequest(**cfg))
+        elif mod == "mode3_web":
+            res = c.orchestrator.launch_mode3(Mode3ScanRequest(**cfg))
+        elif mod == "network_audit":
+            res = c.orchestrator.launch_network_audit(NetworkAuditRequest(**cfg))
+        elif mod == "api_assessment":
+            res = c.orchestrator.launch_api_assessment(ApiAssessmentRequest(**cfg))
+        elif mod == "redteam":
+            res = c.orchestrator.launch_redteam_recon(RedTeamReconRequest(**cfg))
+        elif mod == "cloud":
+            res = c.orchestrator.launch_cloud_assessment(CloudScanRequest(**cfg))
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported schedule module: {mod}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    updated = c.db.mark_schedule_triggered(schedule_id)
+    return {"schedule": updated, "launched": res}
+
+
+@router.delete("/schedules/{schedule_id}")
+async def api_delete_schedule(schedule_id: str, request: Request) -> Dict[str, Any]:
+    deleted = request.app.state.container.db.delete_schedule(schedule_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    return {"status": "deleted", "id": schedule_id}

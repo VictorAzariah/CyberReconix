@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 APP_NAME = "CyberReconix"
-APP_VERSION = "1.2.0"
-APP_TAGLINE = "Self-Hosted Attack Surface Discovery & Security Assessment Platform"
+APP_VERSION = "2.0.0"
+APP_TAGLINE = "Unified Security Assessment and Penetration Testing Platform"
 
 _APP_DIR = Path(__file__).resolve().parent
 _CANDIDATE_SRC_ROOT = _APP_DIR.parents[1]

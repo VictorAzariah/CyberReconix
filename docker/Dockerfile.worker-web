@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt && \
-    pip install --no-cache-dir offat wapiti3
+    pip install --no-cache-dir offat wapiti3 arjun
 
 # Install checksum-verified ProjectDiscovery & Gobuster web/DNS utilities
 ARG NUCLEI_VERSION=3.11.1

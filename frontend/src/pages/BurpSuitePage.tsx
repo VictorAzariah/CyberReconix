@@ -20,15 +20,22 @@ export function BurpSuitePage({
   const [forwardUrl, setForwardUrl] = useState('http://127.0.0.1:8080')
   const [forwardMethod, setForwardMethod] = useState('GET')
   const [scanTaskId, setScanTaskId] = useState('1')
+  const [burpHistory, setBurpHistory] = useState<Array<{ id: string; method: string; url: string; status_code: number; created_at: string }>>([])
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
 
   const load = async () => {
     try {
-      const [c, lg, ps] = await Promise.all([api.getBurpConfig(), api.getBurpLogs(), api.listProjects()])
+      const [c, lg, ps, hist] = await Promise.all([
+        api.getBurpConfig(),
+        api.getBurpLogs(),
+        api.listProjects(),
+        api.listBurpHistory(selectedProjectId).catch(() => []),
+      ])
       setCfg(c)
       setLogs(lg)
       setProjects(ps)
+      setBurpHistory(hist)
       if (!selectedProjectId && ps[0]) onSelectProject(ps[0].id)
     } catch (e) {
       setErr((e as Error).message)
@@ -99,6 +106,26 @@ export function BurpSuitePage({
 
       {err && <div className="p-3 rounded border border-red-800 bg-red-950/40 text-red-300 text-xs">{err}</div>}
       {msg && <div className="p-3 rounded border border-emerald-800 bg-emerald-950/30 text-emerald-300 text-xs">{msg}</div>}
+
+      {cfg.capabilities && (
+        <div className="p-3.5 rounded-lg bg-[#0A0A0A] border border-zinc-800 text-xs space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-zinc-100">
+              Edition Capability Matrix: <span className="text-cyan-300">{cfg.capabilities.edition}</span>
+            </span>
+            <div className="flex flex-wrap gap-2 text-[11px]">
+              <span className={(cfg.capabilities.proxy_supported ?? true) ? 'text-emerald-300' : 'text-zinc-500'}>Proxy Traffic Interception</span>
+              <span>&bull;</span>
+              <span className={cfg.capabilities.active_scan_supported ? 'text-emerald-300' : 'text-amber-300'}>
+                {cfg.capabilities.active_scan_supported ? 'Automated Active REST Scans Supported' : 'Automated REST Active Scan Unavailable in Community Edition'}
+              </span>
+            </div>
+          </div>
+          {(cfg.capabilities.notes || (cfg.capabilities.limitations_notice ? [cfg.capabilities.limitations_notice] : [])).map((n, idx) => (
+            <div key={idx} className="text-[11px] text-zinc-400">&bull; {n}</div>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-7 bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
@@ -272,7 +299,7 @@ export function BurpSuitePage({
                   try {
                     const r = await api.forwardBurpRequest({ project_id: selectedProjectId, url: forwardUrl, method: forwardMethod })
                     setMsg(`Forwarded ${forwardMethod} ${forwardUrl} through ${r.proxy_url} -> HTTP ${r.status_code}`)
-                    await api.getBurpLogs().then(setLogs).catch(() => {})
+                    await Promise.all([api.getBurpLogs().then(setLogs), api.listBurpHistory(selectedProjectId).then(setBurpHistory)]).catch(() => {})
                   } catch (e) {
                     setErr((e as Error).message)
                   }
@@ -280,6 +307,23 @@ export function BurpSuitePage({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-black font-semibold"
               >
                 <Play className="w-3 h-3" /> Send to Burp Proxy
+              </button>
+              <button
+                disabled={Boolean(cfg.capabilities?.community_mode)}
+                onClick={async () => {
+                  setErr('')
+                  try {
+                    const res = await api.startBurpScan({ project_id: selectedProjectId, urls: [forwardUrl] })
+                    if (res.task_id) setScanTaskId(res.task_id)
+                    setMsg(res.started ? `Started Burp Pro scan task #${res.task_id}` : `Burp scan not started: ${res.detail || 'unavailable'}`)
+                  } catch (e) {
+                    setErr((e as Error).message)
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-black font-semibold"
+                title={cfg.capabilities?.community_mode ? 'Requires Burp Suite Professional REST API' : 'Start active Burp scan'}
+              >
+                Start Pro REST Scan
               </button>
               <div className="flex gap-1.5 items-center">
                 <input
@@ -303,9 +347,37 @@ export function BurpSuitePage({
                 >
                   <Activity className="w-3 h-3" /> Sync Pro REST Issues
                 </button>
+                <button
+                  disabled={Boolean(cfg.capabilities?.community_mode)}
+                  onClick={async () => {
+                    try {
+                      const r = await api.stopBurpScan(scanTaskId)
+                      setMsg(r.stopped ? `Stopped Burp task ${scanTaskId}` : `Stop not applied for task ${scanTaskId}`)
+                    } catch (e) {
+                      setErr((e as Error).message)
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded bg-red-900/70 disabled:opacity-40 text-red-200 border border-red-700/60"
+                >
+                  Stop
+                </button>
               </div>
             </div>
           </div>
+
+          {burpHistory.length > 0 && (
+            <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-2 text-xs">
+              <div className="font-semibold text-zinc-200">Persisted Burp HTTP History ({burpHistory.length})</div>
+              <div className="max-h-40 overflow-auto divide-y divide-zinc-800 font-mono text-[11px]">
+                {burpHistory.slice(0, 15).map((h) => (
+                  <div key={h.id} className="py-1.5 flex items-center justify-between gap-2">
+                    <span className="truncate text-zinc-300"><strong className="text-cyan-300">{h.method}</strong> {h.url}</span>
+                    <span className="text-emerald-400 shrink-0">HTTP {h.status_code}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-2 text-xs">
             <div className="font-semibold text-zinc-200 flex items-center gap-1.5">

@@ -1,7 +1,7 @@
 """
 Playwright Headless UI End-to-End Verification Suite.
 Verifies:
-- Pitch-black #000000 / #050505 / #0A0A0A theme styling
+- Dark default (`#000000` / `#050505` / `#0A0A0A`) & Light Mode toggle theme styling
 - Every sidebar navigation tab rendering without uncaught JS errors
 - Real project creation -> persistence across browser reload -> DB check
 - Real Mode 3 web scan launch -> Live Scanner log streaming -> Restart button
@@ -122,20 +122,33 @@ def test_ui_end_to_end_pitch_black_and_real_backend_flows(tmp_path):
             page_errors = []
             page.on("pageerror", lambda exc: page_errors.append(str(exc)))
 
-            # 1. Verify Pitch-Black theme & navigation tabs
+            # 1. Verify Dark default (#000000) & Light Mode switch persistence + zero stale 'pitch' strings
             page.goto(base_url, wait_until="domcontentloaded")
             page.wait_for_selector("aside", timeout=20000)
             page.wait_for_timeout(400)
             colors = page.evaluate("""() => {
                 const bodyBg = getComputedStyle(document.body).backgroundColor;
                 const asideBg = getComputedStyle(document.querySelector('aside')).backgroundColor;
-                return { bodyBg, asideBg };
+                const hasPitch = document.body.innerText.toLowerCase().includes('pitch');
+                return { bodyBg, asideBg, hasPitch };
             }""")
             assert colors["bodyBg"] == "rgb(0, 0, 0)", f"Expected #000000 body background, got {colors['bodyBg']}"
             assert colors["asideBg"] == "rgb(5, 5, 5)", f"Expected #050505 sidebar background, got {colors['asideBg']}"
+            assert colors["hasPitch"] is False, "Found stale 'pitch' UI text"
+
+            # Verify Light Mode toggle switches theme cleanly and persists across reload, then restore Dark
+            page.get_by_role("button", name="Toggle theme").click()
+            page.wait_for_timeout(200)
+            light_bg = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+            assert light_bg == "rgb(248, 250, 252)", f"Expected light mode background, got {light_bg}"
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_selector("aside", timeout=20000)
+            assert page.evaluate("() => document.documentElement.classList.contains('theme-light')") is True
+            page.get_by_role("button", name="Toggle theme").click()
+            page.wait_for_timeout(150)
 
             for nav_label in [
-                "Dashboard", "Projects", "Network Assessment", "Web Assessment",
+                "Dashboard", "Projects", "Network Assessment", "Web Assessment", "API Assessment",
                 "Red Team Recon", "Cloud Assessment", "Brute Force", "Burp Suite",
                 "Vulnerabilities", "Evidence", "Reports", "Tool Manager",
                 "Tool Help & Docs", "AI Assistant", "Settings", "Live Scanner",

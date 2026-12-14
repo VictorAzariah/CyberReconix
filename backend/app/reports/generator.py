@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -35,8 +36,12 @@ class ReportGenerator:
         self.vault = vault
 
     def _active_secrets_list(self) -> List[str]:
-        sec = self.vault.get_secret("openrouter_api_key")
-        return [sec] if sec else []
+        out: List[str] = []
+        for k in ("openrouter_api_key", "wpscan_api_key", "burp_rest_api_key"):
+            val = self.vault.get_secret(k)
+            if val:
+                out.append(val)
+        return out
 
     def _scrub(self, text: Any) -> str:
         return redact_secrets(str(text or ""), self._active_secrets_list())
@@ -53,7 +58,58 @@ class ReportGenerator:
             pass
         return None
 
-    def gather_project_bundle(self, project_id: str, run_id: Optional[str] = None) -> Dict[str, Any]:
+    @staticmethod
+    def _matches_module(f: Dict[str, Any], module: Optional[str]) -> bool:
+        mod = (module or "").strip().lower()
+        if not mod or mod in ("combined", "all"):
+            return True
+        cat = str(f.get("finding_category") or "").strip().lower()
+        svc = str(f.get("service") or "").lower()
+        tool = str(f.get("detection_tool") or "").lower()
+        if mod == "web":
+            return cat in ("web", "web_js", "web_sqli") or (not cat and svc == "http/https")
+        if mod == "api":
+            return cat == "api" or (not cat and (svc == "api" or "offat" in tool or "api_assessor" in tool or "kiterunner" in tool))
+        if mod == "network":
+            return cat == "network" or (not cat and ("network_assessor" in tool or "version_intel" in tool or "nmap" in tool))
+        if mod == "cloud":
+            return cat == "cloud" or (not cat and ("trivy" in tool or "cloud" in tool))
+        if mod == "redteam":
+            return cat in ("redteam", "redteam_ad") or (not cat and ("bloodhound" in tool or "dns_audit" in tool or "endpoint" in tool))
+        return cat == mod
+
+    async def capture_authorized_screenshot(
+        self,
+        project_id: str,
+        url: str,
+        *,
+        finding_id: str = "",
+    ) -> Dict[str, Any]:
+        ensure_data_directories()
+        try:
+            from playwright.async_api import async_playwright
+        except ImportError:
+            return {"captured": False, "screenshot_path": "", "reason": "Playwright not installed in this environment; screenshot skipped."}
+
+        out_path = (SCREENSHOTS_DIR / f"evidence_{project_id}_{uuid.uuid4().hex[:8]}.png").resolve()
+        try:
+            async with async_playwright() as pw:
+                browser = await pw.chromium.launch(headless=True)
+                try:
+                    page = await browser.new_page(viewport={"width": 1280, "height": 800}, ignore_https_errors=False)
+                    await page.goto(url, wait_until="domcontentloaded", timeout=12000)
+                    await page.screenshot(path=str(out_path), full_page=False)
+                finally:
+                    await browser.close()
+        except Exception as exc:
+            return {"captured": False, "screenshot_path": "", "reason": f"Screenshot capture skipped ({self._scrub(str(exc))})."}
+
+        if finding_id:
+            with self.db.connection() as conn:
+                conn.execute("UPDATE findings SET screenshot_path = ?, updated_at = ? WHERE id = ? AND project_id = ?", (str(out_path), utcnow_iso(), finding_id, project_id))
+        return {"captured": True, "screenshot_path": str(out_path), "reason": ""}
+
+    def gather_project_bundle(self, project_id: str, run_id: Optional[str] = None, module: Optional[str] = None) -> Dict[str, Any]:
         with self.db.connection() as conn:
             project = row_to_dict(conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone())
             if not project:
@@ -68,6 +124,7 @@ class ReportGenerator:
             tasks = rows_to_dicts(conn.execute("SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at DESC LIMIT 100", (project_id,)).fetchall())
             evidence_rows = rows_to_dicts(conn.execute("SELECT * FROM evidence_artifacts WHERE project_id = ? ORDER BY created_at DESC LIMIT 50", (project_id,)).fetchall())
 
+        findings = [f for f in findings if self._matches_module(f, module)]
         scope = self.scope_engine.get_scope(project_id)
         settings = self.db.get_setting("global_settings", {}) or {}
         org_name = self._scrub(settings.get("report_organization", "CyberReconix Security Assessment"))
@@ -87,6 +144,7 @@ class ReportGenerator:
                 "title": self._scrub(f["title"]),
                 "severity": f["severity"],
                 "confidence": f["confidence"],
+                "likelihood": f.get("likelihood") or "medium",
                 "verification_status": f["verification_status"],
                 "asset": self._scrub(f["asset"]),
                 "ip_address": self._scrub(f["ip_address"]),
@@ -95,6 +153,7 @@ class ReportGenerator:
                 "service": self._scrub(f["service"]),
                 "cve": self._scrub(f["cve"]),
                 "cwe": self._scrub(f["cwe"]),
+                "cvss": f.get("cvss"),
                 "owasp_category": self._scrub(f.get("owasp_category", "")),
                 "evidence": self._scrub(f["evidence"]),
                 "raw_output": self._scrub(f.get("raw_output", "")),
@@ -102,6 +161,11 @@ class ReportGenerator:
                 "affected_endpoint": self._scrub(f["affected_endpoint"]),
                 "description": self._scrub(f["description"]),
                 "technical_impact": self._scrub(f.get("technical_impact", "")),
+                "reproduction_summary": self._scrub(f.get("reproduction_summary", "")),
+                "evidence_source_type": self._scrub(f.get("evidence_source_type") or "scanner_detected"),
+                "http_request_excerpt": self._scrub(f.get("http_request_excerpt", "")),
+                "http_response_excerpt": self._scrub(f.get("http_response_excerpt", "")),
+                "finding_category": self._scrub(f.get("finding_category", "")),
                 "recommended_fix": self._scrub(f["recommended_fix"]),
                 "detection_tool": self._scrub(f["detection_tool"]),
                 "tool_version": self._scrub(f.get("tool_version", "")),
@@ -131,6 +195,7 @@ class ReportGenerator:
             "generator": f"{APP_NAME} v{APP_VERSION}",
             "organization": org_name,
             "run_filter": run_id or "All Runs",
+            "module_filter": module or "combined",
             "project": {
                 "id": project["id"],
                 "name": self._scrub(project["name"]),
@@ -175,11 +240,12 @@ class ReportGenerator:
             "evidence_artifacts": evidence_rows,
         }
 
-    def generate_html(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None) -> Path:
+    def generate_html(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None, module: Optional[str] = None) -> Path:
         ensure_data_directories()
-        data = self.gather_project_bundle(project_id, run_id=run_id)
+        data = self.gather_project_bundle(project_id, run_id=run_id, module=module)
+        mod_sfx = f"_{module}" if module and module != "combined" else ""
         suffix = f"_{run_id}" if run_id else ""
-        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{suffix}.html")
+        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{mod_sfx}{suffix}.html")
 
         sev = data["summary"]["severity_distribution"]
         findings_html = ""
@@ -189,6 +255,11 @@ class ReportGenerator:
             if f["screenshot_path"] and Path(f["screenshot_path"]).is_file():
                 b64 = base64.b64encode(Path(f["screenshot_path"]).read_bytes()).decode("ascii")
                 img_html = f'<div class="screenshot"><img src="data:image/png;base64,{b64}" alt="Finding Evidence"/></div>'
+            http_ex = ""
+            if f["http_request_excerpt"] or f["http_response_excerpt"]:
+                http_ex = f"""<pre class="evidence">REQUEST EXCERPT:\n{html.escape(f['http_request_excerpt'] or '-')}\n\nRESPONSE EXCERPT:\n{html.escape(f['http_response_excerpt'] or '-')}</pre>"""
+            repro_html = f"<p><strong>Safe Reproduction / Validation:</strong> {html.escape(f['reproduction_summary'])}</p>" if f.get("reproduction_summary") else ""
+            cvss_str = str(f["cvss"]) if f.get("cvss") is not None else "N/A"
             findings_html += f"""
             <div class="finding-card sev-{html.escape(f['severity'])}">
               <div class="finding-header">
@@ -196,10 +267,13 @@ class ReportGenerator:
                 <h3>{html.escape(f['title'])}</h3>
               </div>
               <p><strong>Asset:</strong> {html.escape(f['asset'])} | <strong>Endpoint:</strong> {html.escape(f['affected_endpoint'] or 'N/A')} | <strong>Port/Service:</strong> {html.escape(str(f['port'] or '-'))} / {html.escape(f['service'] or '-')}</p>
-              <p><strong>Tool:</strong> {html.escape(f['detection_tool'])} {html.escape(f['tool_version'])} | <strong>Confidence:</strong> {html.escape(f['confidence'])} | <strong>Status:</strong> {html.escape(f['verification_status'])} {(' | <strong>OWASP:</strong> ' + html.escape(f['owasp_category'])) if f['owasp_category'] else ''} {(' | <strong>CWE:</strong> ' + html.escape(f['cwe'])) if f['cwe'] else ''} {(' | <strong>CVE:</strong> ' + html.escape(f['cve'])) if f['cve'] else ''}</p>
+              <p><strong>Tool:</strong> {html.escape(f['detection_tool'])} {html.escape(f['tool_version'])} | <strong>Source Class:</strong> {html.escape(f['evidence_source_type'])} | <strong>Confidence:</strong> {html.escape(f['confidence'])} | <strong>Likelihood:</strong> {html.escape(f['likelihood'])} | <strong>CVSS:</strong> {html.escape(cvss_str)} | <strong>Status:</strong> {html.escape(f['verification_status'])}</p>
+              <p><strong>Identifiers:</strong> OWASP={html.escape(f['owasp_category'] or '-')} | CWE={html.escape(f['cwe'] or '-')} | CVE={html.escape(f['cve'] or '-')}</p>
               <p><strong>Command / Method:</strong> <code>{html.escape(f['assessment_method'] or '-')}</code></p>
-              <p><strong>Description & Technical Impact:</strong> {html.escape(f['technical_impact'] or f['description'])}</p>
+              <p><strong>Summary & Technical Impact:</strong> {html.escape(f['technical_impact'] or f['description'])}</p>
               <pre class="evidence">{html.escape(f['evidence'] or 'No raw evidence recorded.')}</pre>
+              {http_ex}
+              {repro_html}
               {img_html}
               <p><strong>Recommended Remediation:</strong> {html.escape(f['recommended_fix'] or 'Review and harden affected configuration.')}</p>
               {f'<ul>{refs_html}</ul>' if refs_html else ''}
@@ -299,19 +373,20 @@ class ReportGenerator:
         out.write_text(html_doc, encoding="utf-8")
         return out
 
-    def generate_docx(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None) -> Path:
+    def generate_docx(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None, module: Optional[str] = None) -> Path:
         ensure_data_directories()
-        data = self.gather_project_bundle(project_id, run_id=run_id)
+        data = self.gather_project_bundle(project_id, run_id=run_id, module=module)
+        mod_sfx = f"_{module}" if module and module != "combined" else ""
         suffix = f"_{run_id}" if run_id else ""
-        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{suffix}.docx")
+        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{mod_sfx}{suffix}.docx")
 
         doc = Document()
-        doc.add_heading(f"{APP_NAME} Security Assessment Report", level=0)
+        doc.add_heading(f"{APP_NAME} Security Assessment Report ({data['module_filter'].upper()})", level=0)
         p_sub = doc.add_paragraph(f"{APP_TAGLINE} | {data['organization']} | Generated: {data['generated_at']}")
         p_sub.runs[0].font.color.rgb = RGBColor(100, 116, 139)
 
         doc.add_heading("1. Executive Summary & Scope", level=1)
-        doc.add_paragraph(f"Project: {data['project']['name']} (Filter: {data['run_filter']})")
+        doc.add_paragraph(f"Project: {data['project']['name']} (Module: {data['module_filter']} | Filter: {data['run_filter']})")
         doc.add_paragraph(f"Description: {data['project']['description'] or 'Authorized security assessment.'}")
         sev = data["summary"]["severity_distribution"]
         doc.add_paragraph(
@@ -329,16 +404,25 @@ class ReportGenerator:
             doc.add_paragraph("No security findings recorded.")
         for idx, f in enumerate(data["findings"], 1):
             doc.add_heading(f"{idx}. [{f['severity'].upper()}] {f['title']}", level=2)
+            cvss_str = str(f["cvss"]) if f.get("cvss") is not None else "N/A"
             doc.add_paragraph(
                 f"Asset: {f['asset']} | Endpoint: {f['affected_endpoint'] or 'N/A'} | "
-                f"Port/Service: {f['port'] or '-'} / {f['service'] or '-'} | Tool: {f['detection_tool']} {f['tool_version']} | OWASP: {f['owasp_category']}"
+                f"Port/Service: {f['port'] or '-'} / {f['service'] or '-'} | Tool: {f['detection_tool']} {f['tool_version']} | "
+                f"Source Class: {f['evidence_source_type']} | Confidence: {f['confidence']} | Likelihood: {f['likelihood']} | CVSS: {cvss_str} | "
+                f"OWASP: {f['owasp_category'] or '-'} | CWE: {f['cwe'] or '-'} | CVE: {f['cve'] or '-'}"
             )
             doc.add_paragraph(f"Command/Method: {f['assessment_method'] or '-'}")
-            doc.add_paragraph(f"Description & Impact: {f['technical_impact'] or f['description']}")
+            doc.add_paragraph(f"Summary & Impact: {f['technical_impact'] or f['description']}")
             doc.add_paragraph(f"Evidence: {f['evidence'] or 'N/A'}")
+            if f["http_request_excerpt"] or f["http_response_excerpt"]:
+                doc.add_paragraph(f"HTTP Request/Response Excerpt:\n{f['http_request_excerpt']}\n{f['http_response_excerpt']}")
+            if f.get("reproduction_summary"):
+                doc.add_paragraph(f"Safe Reproduction Summary: {f['reproduction_summary']}")
             if f["screenshot_path"] and Path(f["screenshot_path"]).is_file():
                 doc.add_picture(f["screenshot_path"], width=Inches(5.5))
             doc.add_paragraph(f"Recommended Remediation: {f['recommended_fix'] or 'Review configuration.'}")
+            if f["references"]:
+                doc.add_paragraph("References: " + ", ".join(f["references"][:5]))
 
         doc.add_heading("3. Assets Assessed", level=1)
         table = doc.add_table(rows=1, cols=5)
@@ -371,11 +455,12 @@ class ReportGenerator:
         doc.save(str(out))
         return out
 
-    def generate_pdf(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None) -> Path:
+    def generate_pdf(self, project_id: str, output_path: Optional[Path] = None, run_id: Optional[str] = None, module: Optional[str] = None) -> Path:
         ensure_data_directories()
-        data = self.gather_project_bundle(project_id, run_id=run_id)
+        data = self.gather_project_bundle(project_id, run_id=run_id, module=module)
+        mod_sfx = f"_{module}" if module and module != "combined" else ""
         suffix = f"_{run_id}" if run_id else ""
-        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{suffix}.pdf")
+        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{mod_sfx}{suffix}.pdf")
 
         doc = SimpleDocTemplate(str(out), pagesize=LETTER, title=f"CyberReconix Report - {data['project']['name']}")
         styles = getSampleStyleSheet()
@@ -385,11 +470,11 @@ class ReportGenerator:
         mono = ParagraphStyle("MonoSmall", parent=styles["Code"], fontSize=7.5, leading=9.5)
 
         story: List[Any] = [
-            Paragraph(f"{html.escape(APP_NAME)} Security Assessment Report", styles["Title"]),
+            Paragraph(f"{html.escape(APP_NAME)} Security Assessment Report ({html.escape(data['module_filter'].upper())})", styles["Title"]),
             Paragraph(html.escape(f"{APP_TAGLINE} | {data['organization']} | Generated {data['generated_at']}"), body),
             Spacer(1, 12),
             Paragraph("1. Executive Summary & Scope", h1),
-            Paragraph(html.escape(f"Project: {data['project']['name']} ({data['run_filter']})"), body),
+            Paragraph(html.escape(f"Project: {data['project']['name']} ({data['module_filter']} | {data['run_filter']})"), body),
             Paragraph(html.escape(f"Description: {data['project']['description'] or 'Authorized assessment.'}"), body),
         ]
 
@@ -409,13 +494,26 @@ class ReportGenerator:
         if not data["findings"]:
             story.append(Paragraph("No security findings recorded.", body))
         for idx, f in enumerate(data["findings"], 1):
+            cvss_str = str(f["cvss"]) if f.get("cvss") is not None else "N/A"
             story.append(Paragraph(html.escape(f"{idx}. [{f['severity'].upper()}] {f['title']}"), h2))
-            story.append(Paragraph(html.escape(f"Asset: {f['asset']} | Endpoint: {f['affected_endpoint'] or 'N/A'} | Tool: {f['detection_tool']} | OWASP: {f['owasp_category']}"), body))
-            story.append(Paragraph(html.escape(f"Impact: {f['technical_impact'] or f['description']}"), body))
+            story.append(Paragraph(html.escape(
+                f"Asset: {f['asset']} | Endpoint: {f['affected_endpoint'] or 'N/A'} | Port/Service: {f['port'] or '-'} / {f['service'] or '-'} | "
+                f"Tool: {f['detection_tool']} {f['tool_version']} | Source: {f['evidence_source_type']} | "
+                f"Confidence: {f['confidence']} | Likelihood: {f['likelihood']} | CVSS: {cvss_str} | "
+                f"OWASP: {f['owasp_category'] or '-'} | CWE: {f['cwe'] or '-'} | CVE: {f['cve'] or '-'}"
+            ), body))
+            story.append(Paragraph(html.escape(f"Method/Command: {f['assessment_method'] or '-'}"), body))
+            story.append(Paragraph(html.escape(f"Summary & Impact: {f['technical_impact'] or f['description']}"), body))
             story.append(Paragraph(html.escape(f"Evidence: {f['evidence'] or 'N/A'}"), mono))
+            if f["http_request_excerpt"] or f["http_response_excerpt"]:
+                story.append(Paragraph(html.escape(f"HTTP Excerpt: {f['http_request_excerpt']} -> {f['http_response_excerpt']}"), mono))
+            if f.get("reproduction_summary"):
+                story.append(Paragraph(html.escape(f"Safe Reproduction: {f['reproduction_summary']}"), body))
             if f["screenshot_path"] and Path(f["screenshot_path"]).is_file():
                 story.append(RLImage(f["screenshot_path"], width=420, height=220, kind="proportional"))
             story.append(Paragraph(html.escape(f"Remediation: {f['recommended_fix'] or 'Review configuration.'}"), body))
+            if f["references"]:
+                story.append(Paragraph(html.escape(f"References: {', '.join(f['references'][:5])}"), body))
             story.append(Spacer(1, 6))
 
         story.append(Paragraph("3. Assets Assessed", h1))

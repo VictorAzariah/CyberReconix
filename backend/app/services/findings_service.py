@@ -59,10 +59,19 @@ class FindingsService:
         recommended_fix: str = "",
         references: Optional[List[str]] = None,
         assessment_run_id: str = "",
+        likelihood: str = "medium",
+        reproduction_summary: str = "",
+        evidence_source_type: str = "scanner_detected",
+        http_request_excerpt: str = "",
+        http_response_excerpt: str = "",
+        finding_category: str = "",
     ) -> Dict[str, Any]:
         clean_evidence = redact_secrets(evidence)
         clean_raw = redact_secrets(raw_output)
         clean_method = redact_secrets(assessment_method)
+        clean_repro = redact_secrets(reproduction_summary)[:2000]
+        clean_http_req = redact_secrets(http_request_excerpt)[:4000]
+        clean_http_resp = redact_secrets(http_response_excerpt)[:4000]
 
         # Deterministic rule-based severity + OWASP mapping
         final_sev, sev_rationale = evaluate_deterministic_severity(
@@ -106,11 +115,32 @@ class FindingsService:
                         evidence = ?,
                         raw_output = COALESCE(NULLIF(?, ''), raw_output),
                         owasp_category = COALESCE(NULLIF(?, ''), owasp_category),
+                        cvss = COALESCE(?, cvss),
+                        likelihood = COALESCE(NULLIF(?, ''), likelihood),
+                        reproduction_summary = COALESCE(NULLIF(?, ''), reproduction_summary),
+                        http_request_excerpt = COALESCE(NULLIF(?, ''), http_request_excerpt),
+                        http_response_excerpt = COALESCE(NULLIF(?, ''), http_response_excerpt),
+                        finding_category = COALESCE(NULLIF(?, ''), finding_category),
                         detection_timestamp = ?,
                         updated_at = ?
                     WHERE id = ?
                     """,
-                    (merged_tool, best_sev, merged_evidence, clean_raw[:4000], owasp, now, now, existing["id"]),
+                    (
+                        merged_tool,
+                        best_sev,
+                        merged_evidence,
+                        clean_raw[:4000],
+                        owasp,
+                        cvss,
+                        likelihood,
+                        clean_repro,
+                        clean_http_req,
+                        clean_http_resp,
+                        finding_category,
+                        now,
+                        now,
+                        existing["id"],
+                    ),
                 )
                 return row_to_dict(conn.execute("SELECT * FROM findings WHERE id = ?", (existing["id"],)).fetchone()) or existing
 
@@ -123,9 +153,11 @@ class FindingsService:
                     cvss, evidence, raw_output, screenshot_path, affected_endpoint,
                     detection_tool, tool_version, detection_timestamp, assessment_method,
                     recommended_fix, references_json, verification_status, assessment_run_id,
+                    likelihood, reproduction_summary, evidence_source_type,
+                    http_request_excerpt, http_response_excerpt, finding_category,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     finding_id,
@@ -156,6 +188,12 @@ class FindingsService:
                     recommended_fix,
                     json.dumps(references or []),
                     assessment_run_id,
+                    likelihood,
+                    clean_repro,
+                    evidence_source_type,
+                    clean_http_req,
+                    clean_http_resp,
+                    finding_category,
                     now,
                     now,
                 ),

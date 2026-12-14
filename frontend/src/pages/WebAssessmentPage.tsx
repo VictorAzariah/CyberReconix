@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Bug, Globe, HelpCircle, Play, Search } from 'lucide-react'
 import { api } from '../api/client'
-import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
+import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
+import type { RiskLevel } from '../types'
 
 export function WebAssessmentPage({
   selectedProjectId,
@@ -29,6 +30,11 @@ export function WebAssessmentPage({
   const [runNikto, setRunNikto] = useState(false)
   const [runOffatSpec, setRunOffatSpec] = useState(true)
   const [runDnsTls, setRunDnsTls] = useState(true)
+  const [runJsAnalysis, setRunJsAnalysis] = useState(true)
+  const [runSqliCheck, setRunSqliCheck] = useState(false)
+  const [sqliEngine, setSqliEngine] = useState<'auto' | 'sqlmap' | 'ghauri'>('auto')
+  const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
+  const [approveHighRisk, setApproveHighRisk] = useState(false)
 
   // OFFAT
   const [offatTarget, setOffatTarget] = useState('http://127.0.0.1:8080')
@@ -68,6 +74,14 @@ export function WebAssessmentPage({
         show={showChecklist}
         filterIds={['web_tls_assessor', 'pathplunderer_dir', 'nuclei_safe', 'katana_crawl', 'offat_spec', 'wapiti_safe']}
         onOpenHelp={onOpenHelp}
+      />
+
+      <RiskSelectorPanel
+        module="web"
+        riskLevel={riskLevel}
+        onChangeRisk={setRiskLevel}
+        approveHighRisk={approveHighRisk}
+        onChangeApproveHighRisk={setApproveHighRisk}
       />
 
       <div className="flex flex-wrap gap-2">
@@ -172,6 +186,21 @@ export function WebAssessmentPage({
               <input type="checkbox" checked={runDnsTls} onChange={(e) => setRunDnsTls(e.target.checked)} className="accent-cyan-500" />
               Include DNS/TLS posture
             </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runJsAnalysis} onChange={(e) => setRunJsAnalysis(e.target.checked)} className="accent-cyan-500" />
+              JS/TS &amp; SourceMap Secret Analysis
+            </label>
+            <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+              <input type="checkbox" checked={runSqliCheck} onChange={(e) => setRunSqliCheck(e.target.checked)} className="accent-amber-500" />
+              SQLMap / Ghauri Non-Destructive Check
+            </label>
+            {runSqliCheck && (
+              <select value={sqliEngine} onChange={(e) => setSqliEngine(e.target.value as 'auto' | 'sqlmap' | 'ghauri')} className="p-1.5 rounded bg-[#101010] border border-zinc-800 text-zinc-100">
+                <option value="auto">Engine: SQLMap -&gt; Ghauri Fallback</option>
+                <option value="sqlmap">Engine: SQLMap Preferred</option>
+                <option value="ghauri">Engine: Ghauri First</option>
+              </select>
+            )}
           </div>
           {urlValidation && (
             <div className="p-3 rounded bg-[#050505] border border-zinc-800 space-y-1">
@@ -216,16 +245,32 @@ export function WebAssessmentPage({
                     run_nikto: runNikto,
                     run_offat_spec: runOffatSpec,
                     run_dns_tls_audit: runDnsTls,
+                    run_js_analysis: runJsAnalysis,
+                    run_sqli_check: runSqliCheck,
+                    sqli_engine: sqliEngine,
+                    risk_level: riskLevel,
+                    approve_high_risk_intrusive: approveHighRisk,
                   })
                   onLaunched()
                 } catch (e) {
                   setErr((e as Error).message)
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+              disabled={riskLevel === 'high' && !approveHighRisk}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
             >
               <Play className="w-3.5 h-3.5" /> Start Web Assessment
             </button>
+            {selectedProjectId && (
+              <a
+                href={`/api/projects/${encodeURIComponent(selectedProjectId)}/reports/html?module=web`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-2 rounded bg-[#101010] border border-zinc-800 text-cyan-300"
+              >
+                Web HTML Report
+              </a>
+            )}
           </div>
         </div>
       )}

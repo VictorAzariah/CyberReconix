@@ -13,6 +13,7 @@ export function ReportsPage({
   const [projects, setProjects] = useState<Project[]>([])
   const [detail, setDetail] = useState<Project | null>(null)
   const [runId, setRunId] = useState('')
+  const [moduleFilter, setModuleFilter] = useState('combined')
 
   useEffect(() => {
     api.listProjects().then((list) => {
@@ -32,8 +33,13 @@ export function ReportsPage({
     }).catch(() => {})
   }, [selectedProjectId])
 
-  const buildDownloadUrl = (fmt: 'html' | 'docx' | 'pdf') =>
-    `/api/projects/${selectedProjectId}/reports/${fmt}${runId ? `?run_id=${encodeURIComponent(runId)}` : ''}`
+  const buildDownloadUrl = (fmt: 'html' | 'docx' | 'pdf') => {
+    const q = new URLSearchParams()
+    if (runId) q.set('run_id', runId)
+    if (moduleFilter && moduleFilter !== 'combined') q.set('module', moduleFilter)
+    const qs = q.toString()
+    return `/api/projects/${selectedProjectId}/reports/${fmt}${qs ? `?${qs}` : ''}`
+  }
 
   return (
     <div className="space-y-5">
@@ -76,7 +82,7 @@ export function ReportsPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-zinc-400 mb-1">Report Scope Filter (Full Project vs Individual Scan)</label>
               <select
@@ -90,6 +96,21 @@ export function ReportsPage({
                     {r.mode} — {(r.started_at || '').slice(0, 16).replace('T', ' ')} ({r.findings_count} findings)
                   </option>
                 ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Assessment Module Report Filter</label>
+              <select
+                value={moduleFilter}
+                onChange={(e) => setModuleFilter(e.target.value)}
+                className="w-full p-2.5 rounded bg-[#101010] border border-zinc-800 text-zinc-100"
+              >
+                <option value="combined">Combined VAPT Report</option>
+                <option value="web">Web Assessment Report</option>
+                <option value="api">API Security Assessment Report</option>
+                <option value="network">Network Assessment Report</option>
+                <option value="cloud">Cloud Assessment Report</option>
+                <option value="redteam">Red Team Reconnaissance Report</option>
               </select>
             </div>
             <div className="flex flex-col justify-end">

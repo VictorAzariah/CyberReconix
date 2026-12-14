@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArchiveRestore, Check, Cpu, Download, KeyRound, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { ArchiveRestore, CalendarClock, Check, Cpu, Download, KeyRound, Play, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
-import type { AIConfigPublic, GlobalSettings } from '../types'
+import type { AIConfigPublic, GlobalSettings, Project, ScheduledScan } from '../types'
 
 export function SettingsPage() {
   const [settings, setSettings] = useState<GlobalSettings | null>(null)
@@ -9,6 +9,13 @@ export function SettingsPage() {
   const [openrouterKeyInput, setOpenrouterKeyInput] = useState('')
   const [ollamaModels, setOllamaModels] = useState<string[]>([])
   const [testResult, setTestResult] = useState('')
+  const [projects, setProjects] = useState<Project[]>([])
+  const [schedules, setSchedules] = useState<ScheduledScan[]>([])
+  const [schedProjectId, setSchedProjectId] = useState('')
+  const [schedName, setSchedName] = useState('')
+  const [schedModule, setSchedModule] = useState('mode3_web')
+  const [schedInterval, setSchedInterval] = useState(1440)
+  const [schedTarget, setSchedTarget] = useState('http://127.0.0.1:8080')
   const [updateStatus, setUpdateStatus] = useState<{
     installed_version: string
     latest_version: string
@@ -22,10 +29,19 @@ export function SettingsPage() {
   const [err, setErr] = useState('')
 
   const loadAll = async () => {
-    const [s, a, b] = await Promise.all([api.getSettings(), api.getAIConfig(), api.listBackups()])
+    const [s, a, b, ps, sch] = await Promise.all([
+      api.getSettings(),
+      api.getAIConfig(),
+      api.listBackups(),
+      api.listProjects().catch(() => []),
+      api.listSchedules().catch(() => []),
+    ])
     setSettings(s)
     setAiCfg(a)
     setBackups(b)
+    setProjects(ps)
+    if (ps[0] && !schedProjectId) setSchedProjectId(ps[0].id)
+    setSchedules(sch)
   }
 
   useEffect(() => {
@@ -45,6 +61,7 @@ export function SettingsPage() {
     setErr('')
     const updated = await api.updateAIConfig({
       master_ai_disabled: aiCfg.master_ai_disabled,
+      local_ai_only: Boolean(aiCfg.local_ai_only ?? true),
       provider: aiCfg.provider,
       openrouter_api_key: openrouterKeyInput || null,
       openrouter_model: aiCfg.openrouter_model,
@@ -114,7 +131,15 @@ export function SettingsPage() {
               <h2 className="text-sm font-semibold text-zinc-100">Optional AI Assistant (3 Configurable Options)</h2>
               <p className="text-zinc-400">CyberReconix scanning & rule-based severity operate fully with AI disabled.</p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-emerald-300 font-medium">
+                <input
+                  type="checkbox"
+                  checked={Boolean(aiCfg.local_ai_only ?? true)}
+                  onChange={(e) => setAiCfg({ ...aiCfg, local_ai_only: e.target.checked })}
+                />
+                Local AI Only Privacy Mode (Blocks Cloud APIs)
+              </label>
               <label className="flex items-center gap-1.5 text-amber-300 font-medium">
                 <input type="checkbox" checked={aiCfg.master_ai_disabled} onChange={(e) => setAiCfg({ ...aiCfg, master_ai_disabled: e.target.checked })} />
                 Master Disable All AI (Low-Resource Mode)
@@ -123,6 +148,11 @@ export function SettingsPage() {
                 <Check className="w-3.5 h-3.5" /> Save AI Config
               </button>
             </div>
+          </div>
+
+          <div className="text-[11px] text-zinc-400">
+            Ollama Local Binary Detected: <strong className={aiCfg.ollama_binary_detected ? 'text-emerald-300' : 'text-zinc-500'}>{aiCfg.ollama_binary_detected ? 'Yes (PATH)' : 'Not detected (HTTP endpoint supported)'}</strong>
+            {' '}&bull; Privacy State: <strong className="text-cyan-300">{aiCfg.privacy_mode || 'local_only'}</strong>
           </div>
 
           <div className="flex flex-wrap gap-3">
@@ -208,6 +238,82 @@ export function SettingsPage() {
           {testResult && <div className="p-2.5 rounded bg-zinc-900 border border-zinc-700 text-cyan-300">{testResult}</div>}
         </div>
       )}
+
+      {/* Scheduled Recurring Assessments */}
+      <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-5 space-y-4 text-xs">
+        <div className="flex items-center gap-2">
+          <CalendarClock className="w-4 h-4 text-cyan-400" />
+          <h2 className="text-sm font-semibold text-zinc-100">Scheduled Recurring Assessments</h2>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+          <select value={schedProjectId} onChange={(e) => setSchedProjectId(e.target.value)} className="p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100">
+            <option value="">Select Project...</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <input value={schedName} onChange={(e) => setSchedName(e.target.value)} placeholder="Schedule name (e.g. Daily Web Baseline)" className="p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100" />
+          <select value={schedModule} onChange={(e) => setSchedModule(e.target.value)} className="p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100">
+            <option value="mode3_web">Web Assessment (Mode 3)</option>
+            <option value="api_assessment">API Security Assessment</option>
+            <option value="network_audit">Network Service Audit</option>
+            <option value="redteam">Red Team Passive Recon</option>
+          </select>
+          <input value={schedTarget} onChange={(e) => setSchedTarget(e.target.value)} placeholder="Target URL / IP / Domain" className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+          <div className="flex gap-1.5">
+            <input type="number" min={15} max={43200} value={schedInterval} onChange={(e) => setSchedInterval(parseInt(e.target.value, 10) || 1440)} className="w-24 p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100" title="Interval (minutes)" />
+            <button
+              disabled={!schedProjectId || !schedName.trim()}
+              onClick={async () => {
+                setErr('')
+                const cfg: Record<string, unknown> =
+                  schedModule === 'mode3_web'
+                    ? { raw_urls: schedTarget }
+                    : schedModule === 'api_assessment'
+                      ? { target_url: schedTarget }
+                      : schedModule === 'redteam'
+                        ? { primary_domain: schedTarget }
+                        : { targets: [schedTarget] }
+                await api.createSchedule({
+                  project_id: schedProjectId,
+                  name: schedName.trim(),
+                  module: schedModule,
+                  interval_minutes: schedInterval,
+                  risk_level: 'low',
+                  config: cfg,
+                })
+                setSchedName('')
+                setSchedules(await api.listSchedules())
+                setMsg('Scheduled assessment created.')
+              }}
+              className="px-3 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 font-semibold text-black"
+            >
+              Add
+            </button>
+          </div>
+        </div>
+        {schedules.length > 0 && (
+          <div className="space-y-1.5">
+            {schedules.map((sch) => (
+              <div key={sch.id} className="bg-[#050505] border border-zinc-800 rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-zinc-200">{sch.name}</span>
+                  <span className="ml-2 text-zinc-400">[{sch.module}] every {sch.interval_minutes}m &bull; Next: {(sch.next_run_at || '').slice(0, 16)}</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <button onClick={() => api.runScheduleNow(sch.id).then(() => api.listSchedules().then(setSchedules)).then(() => setMsg('Triggered scheduled scan.'))} className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-900/70 text-emerald-200 border border-emerald-700">
+                    <Play className="w-3 h-3" /> Run Now
+                  </button>
+                  <button onClick={() => api.toggleSchedule(sch.id, !sch.enabled).then(() => api.listSchedules().then(setSchedules))} className="px-2.5 py-1 rounded bg-[#101010] border border-zinc-700 text-zinc-300">
+                    {sch.enabled ? 'Enabled' : 'Paused'}
+                  </button>
+                  <button onClick={() => api.deleteSchedule(sch.id).then(() => api.listSchedules().then(setSchedules))} className="px-2.5 py-1 rounded bg-red-950/70 border border-red-800 text-red-200">
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Update CyberReconix & Backup/Rollback */}
       <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-5 space-y-4 text-xs">

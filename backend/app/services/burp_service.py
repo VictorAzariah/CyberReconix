@@ -9,10 +9,12 @@ Optional Burp Suite Integration Service:
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
 import socket
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
@@ -77,6 +79,40 @@ class BurpService:
     def _log_event(self, detail: str) -> None:
         self.db.log_activity("burp_integration", redact_secrets(detail), actor="burp_bridge")
 
+    def get_capabilities(self, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        c = cfg or self.get_config()
+        detected = c.get("detected_install") or {}
+        edition = str(detected.get("edition") or "")
+        is_pro = "professional" in edition.lower() or c.get("has_api_key", False)
+        return {
+            "installed": bool(detected.get("installed")),
+            "edition": edition or ("Professional (REST configured)" if is_pro else "Not detected / Community Proxy"),
+            "community_mode": not is_pro,
+            "proxy_supported": True,
+            "active_scan_supported": bool(is_pro),
+            "rest_api_supported": bool(is_pro),
+            "supports_proxy_forwarding": True,
+            "supports_http_history_capture": True,
+            "supports_passive_pro_rest_scan": bool(is_pro),
+            "supports_active_pro_rest_scan": bool(is_pro),
+            "supports_rest_issue_sync": bool(is_pro),
+            "supports_rest_crawling": bool(is_pro),
+            "limitations_notice": (
+                "Full Burp Suite Professional REST API v0.1 active/passive scanning, site crawling, stop control, and issue import available."
+                if is_pro
+                else "Burp Suite Community Edition supports CyberReconix Proxy forwarding, CA verification, and HTTP history capture, "
+                "but does NOT expose Burp Professional's headless REST v0.1 active scanner or automated issue export API."
+            ),
+            "notes": [
+                (
+                    "Full Burp Suite Professional REST API v0.1 active/passive scanning, site crawling, stop control, and issue import available."
+                    if is_pro
+                    else "Burp Suite Community Edition supports CyberReconix Proxy forwarding, CA verification, and HTTP history capture, "
+                    "but does NOT expose Burp Professional's headless REST v0.1 active scanner or automated issue export API."
+                )
+            ],
+        }
+
     def get_config(self) -> Dict[str, Any]:
         defaults: Dict[str, Any] = {
             "enabled": False,
@@ -97,13 +133,15 @@ class BurpService:
             defaults["install_path"] = detected["install_path"]
 
         key = self.vault.get_secret(self.SECRET_KEY_NAME) or ""
-        return {
+        out = {
             **defaults,
             "proxy_url": f"http://{defaults['proxy_host']}:{int(defaults['proxy_port'])}" if defaults["enabled"] else "",
             "has_api_key": bool(key),
             "api_key_preview": f"{key[:4]}...{key[-2:]}" if len(key) >= 8 else ("configured" if key else ""),
             "detected_install": detected,
         }
+        out["capabilities"] = self.get_capabilities(out)
+        return out
 
     def update_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         cur = self.db.get_setting(self.SETTING_KEY, {}) or {}
@@ -248,6 +286,17 @@ class BurpService:
                 content=body.encode("utf-8") if body else None,
             )
 
+        req_excerpt = redact_secrets(f"{clean_method} {url}\nHeaders: {headers or {}}\nBody: {body[:400]}")
+        resp_excerpt = redact_secrets(f"HTTP {resp.status_code}\nHeaders: {dict(list(resp.headers.items())[:10])}\nBody: {resp.text[:500]}")
+        with self.db.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO burp_http_history (id, project_id, method, url, status_code, request_raw, response_raw, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (f"bh-{uuid.uuid4().hex[:12]}", project_id, clean_method, url, int(resp.status_code), req_excerpt, resp_excerpt, utcnow_iso()),
+            )
+
         self._log_event(f"Forwarded {clean_method} {url} via dedicated Burp proxy {proxy_url} -> HTTP {resp.status_code}")
         return {
             "forwarded": True,
@@ -258,6 +307,78 @@ class BurpService:
             "response_headers": dict(list(resp.headers.items())[:15]),
             "response_preview": resp.text[:400],
         }
+
+    def get_http_history(self, project_id: str = "", limit: int = 50) -> List[Dict[str, Any]]:
+        with self.db.connection() as conn:
+            if project_id:
+                rows = conn.execute(
+                    "SELECT * FROM burp_http_history WHERE project_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (project_id, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM burp_http_history ORDER BY created_at DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+        return rows_to_dicts(rows)
+
+    async def start_rest_scan(
+        self,
+        *,
+        project_id: str,
+        urls: List[str],
+        scan_mode: str = "Crawl and Audit - Lightweight",
+    ) -> Dict[str, Any]:
+        cfg = self.get_config()
+        if not cfg["enabled"]:
+            raise ValueError("Burp Suite Integration is disabled.")
+        if not cfg["capabilities"]["supports_active_pro_rest_scan"]:
+            raise ValueError("Burp Pro REST scanning unavailable: Burp Suite Community Edition does not expose headless REST scanning.")
+        for u in urls:
+            chk = self.scope_engine.check_target(project_id, u, "web_assessment")
+            if not chk.allowed:
+                raise ValueError(f"Scope validation blocked Burp REST scan target {u}: {chk.reason}")
+
+        rest_base = (cfg.get("rest_api_url") or "").rstrip("/")
+        api_key = self.vault.get_secret(self.SECRET_KEY_NAME) or ""
+        endpoint = f"{rest_base}/{api_key}/v0.1/scan" if api_key else f"{rest_base}/v0.1/scan"
+        payload = {"urls": urls, "scan_configurations": [{"name": scan_mode, "type": "NamedConfiguration"}]}
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(endpoint, json=payload)
+            if resp.status_code not in (200, 201, 202):
+                raise RuntimeError(f"Burp REST API scan start returned HTTP {resp.status_code}: {redact_secrets(resp.text[:200], [api_key])}")
+            loc = resp.headers.get("location", "")
+            task_id = loc.rstrip("/").split("/")[-1] if loc else ""
+        self._log_event(f"Started Burp Pro REST scan ({scan_mode}) on {len(urls)} URL(s) -> task_id={task_id or 'created'}")
+        return {"started": True, "scan_task_id": task_id, "urls": urls, "scan_mode": scan_mode}
+
+    async def get_rest_scan_status(self, scan_task_id: str) -> Dict[str, Any]:
+        cfg = self.get_config()
+        rest_base = (cfg.get("rest_api_url") or "").rstrip("/")
+        api_key = self.vault.get_secret(self.SECRET_KEY_NAME) or ""
+        endpoint = f"{rest_base}/{api_key}/v0.1/scan/{scan_task_id}" if api_key else f"{rest_base}/v0.1/scan/{scan_task_id}"
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(endpoint)
+            if resp.status_code != 200:
+                raise RuntimeError(f"Burp REST API status check returned HTTP {resp.status_code}")
+            data = resp.json()
+        return {
+            "scan_task_id": scan_task_id,
+            "scan_status": data.get("scan_status", "unknown"),
+            "scan_metrics": data.get("scan_metrics") or {},
+            "issues_count": len(data.get("issue_events") or []),
+        }
+
+    async def stop_rest_scan(self, scan_task_id: str) -> Dict[str, Any]:
+        cfg = self.get_config()
+        rest_base = (cfg.get("rest_api_url") or "").rstrip("/")
+        api_key = self.vault.get_secret(self.SECRET_KEY_NAME) or ""
+        endpoint = f"{rest_base}/{api_key}/v0.1/scan/{scan_task_id}" if api_key else f"{rest_base}/v0.1/scan/{scan_task_id}"
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.delete(endpoint)
+            stopped = resp.status_code in (200, 202, 204)
+        self._log_event(f"Requested stop on Burp Pro REST scan task {scan_task_id}: stopped={stopped}")
+        return {"scan_task_id": scan_task_id, "stopped": stopped, "status_code": resp.status_code}
 
     async def sync_rest_issues(self, *, project_id: str, scan_task_id: str = "1") -> Dict[str, Any]:
         cfg = self.get_config()

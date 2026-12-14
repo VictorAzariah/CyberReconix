@@ -75,6 +75,7 @@ def celery_nmap_scan(
     rate_pps: float = 10.0,
     ports: list[int] | None = None,
     udp_ports: list[int] | None = None,
+    risk_level: str = "low",
 ) -> Dict[str, Any]:
     from app.adapters.nmap_adapter import (
         NmapAdapter,
@@ -88,13 +89,13 @@ def celery_nmap_scan(
         return {"installed": False, "error": "Nmap not installed in network worker.", "hosts": []}
 
     if scan_kind == "tcp":
-        args = build_tcp_profile_command(nmap.binary, [target_ip], profile=profile, rate_pps=rate_pps)  # type: ignore[arg-type]
+        args = build_tcp_profile_command(nmap.binary, [target_ip], profile=profile, rate_pps=rate_pps, risk_level=risk_level)  # type: ignore[arg-type]
         timeout_sec = 1800.0
     elif scan_kind == "udp":
         args = build_udp_important_command(nmap.binary, [target_ip], udp_ports=udp_ports, rate_pps=min(rate_pps, 10.0))  # type: ignore[arg-type]
         timeout_sec = 600.0
     elif scan_kind == "service":
-        args = build_service_enum_command(nmap.binary, target_ip, ports or [], rate_pps=min(rate_pps, 10.0))  # type: ignore[arg-type]
+        args = build_service_enum_command(nmap.binary, target_ip, ports or [], rate_pps=min(rate_pps, 25.0), risk_level=risk_level)  # type: ignore[arg-type]
         timeout_sec = 900.0
     else:
         raise ValueError(f"Unsupported nmap scan_kind: {scan_kind}")
@@ -116,6 +117,8 @@ def celery_nmap_scan(
                         "service_name": p.service_name,
                         "product": p.product,
                         "version": p.version,
+                        "extrainfo": p.extrainfo,
+                        "cpes": p.cpes,
                         "scripts": p.scripts,
                     }
                     for p in h.ports

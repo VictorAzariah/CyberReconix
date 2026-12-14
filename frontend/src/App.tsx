@@ -6,22 +6,27 @@ import {
   Bug,
   Building2,
   Cloud,
+  FileCode2,
   FileTerminal,
   FileText,
   FolderKanban,
   Globe,
   LayoutDashboard,
   Lock,
+  Moon,
   Network,
   OctagonX,
   Settings,
   Shield,
+  ShieldAlert,
   ShieldCheck,
+  Sun,
   Wrench,
 } from 'lucide-react'
 import { api } from './api/client'
 import { ToolHelpModal } from './components/ToolHelpModal'
 import { AIAssistantPage } from './pages/AIAssistantPage'
+import { ApiAssessmentPage } from './pages/ApiAssessmentPage'
 import { BruteForcePage } from './pages/BruteForcePage'
 import { BurpSuitePage } from './pages/BurpSuitePage'
 import { CloudAssessmentPage } from './pages/CloudAssessmentPage'
@@ -43,6 +48,7 @@ const NAV_ITEMS = [
   { id: 'projects', label: 'Projects', icon: FolderKanban },
   { id: 'network', label: 'Network Assessment', icon: Network },
   { id: 'web', label: 'Web Assessment', icon: Globe },
+  { id: 'api', label: 'API Assessment', icon: FileCode2 },
   { id: 'redteam', label: 'Red Team Recon', icon: Building2 },
   { id: 'cloud', label: 'Cloud Assessment', icon: Cloud },
   { id: 'bruteforce', label: 'Brute Force', icon: Lock },
@@ -61,12 +67,22 @@ export function App() {
   const [selectedProjectId, setSelectedProjectId] = useState('')
   const [helpTool, setHelpTool] = useState<string | null>(null)
   const [runningCount, setRunningCount] = useState(0)
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('cyberreconix_theme') === 'light' ? 'light' : 'dark'))
+  const [privacyMode, setPrivacyMode] = useState<string>('local_only')
   const [health, setHealth] = useState<{ version?: string; os?: { system: string; db_backend?: string; install_mode?: string } }>({})
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('theme-light', theme === 'light')
+    localStorage.setItem('cyberreconix_theme', theme)
+  }, [theme])
 
   const refreshTelemetry = () => {
     fetch('/api/health')
       .then((r) => r.json())
       .then(setHealth)
+      .catch(() => {})
+    api.getAIPrivacyStatus()
+      .then((p) => setPrivacyMode(p.privacy_mode || 'local_only'))
       .catch(() => {})
     api.listTasks()
       .then((list) => setRunningCount(list.filter((t) => ['queued', 'validating', 'running', 'paused'].includes(t.status)).length))
@@ -91,8 +107,17 @@ export function App() {
           </div>
           <div>
             <div className="text-sm font-bold tracking-wide text-zinc-100">CyberReconix</div>
-            <div className="text-[10px] text-zinc-500">Pitch-Black SOC Platform</div>
+            <div className="text-[10px] text-zinc-500">Unified Security Platform</div>
           </div>
+          <button
+            type="button"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            aria-label="Toggle theme"
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="ml-auto p-1.5 rounded bg-[#101010] border border-zinc-800 text-zinc-300 hover:border-cyan-500"
+          >
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-cyan-600" />}
+          </button>
         </div>
 
         <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
@@ -139,7 +164,13 @@ export function App() {
             <OctagonX className="w-3.5 h-3.5" /> Emergency Stop All
           </button>
           <div className="flex items-center justify-between px-1 text-[10px]">
-            <span>v{health.version || '1.2.0'}</span>
+            <span className={privacyMode === 'external_openrouter' ? 'text-amber-300' : 'text-emerald-400'}>
+              {privacyMode === 'external_openrouter' ? 'External AI Active' : privacyMode === 'disabled' ? 'AI Disabled (Safe)' : 'Local AI Only'}
+            </span>
+            <ShieldAlert className="w-3 h-3 text-zinc-500" />
+          </div>
+          <div className="flex items-center justify-between px-1 text-[10px]">
+            <span>v{health.version || '2.0.0'}</span>
             <span>{health.os?.install_mode || 'direct'} &bull; {health.os?.db_backend || 'sqlite'}</span>
           </div>
         </div>
@@ -163,6 +194,14 @@ export function App() {
               onSelectProject={setSelectedProjectId}
               onLaunched={() => setActiveTab('live-scanner')}
               onOpenHelp={setHelpTool}
+            />
+          )}
+          {activeTab === 'api' && (
+            <ApiAssessmentPage
+              selectedProjectId={selectedProjectId}
+              onSelectProject={setSelectedProjectId}
+              onLaunched={() => setActiveTab('live-scanner')}
+              onOpenHelp={(t) => setHelpTool(t)}
             />
           )}
           {activeTab === 'redteam' && (

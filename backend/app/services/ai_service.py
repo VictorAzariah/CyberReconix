@@ -9,7 +9,9 @@ AI never overrides deterministic severity rules, expands scope, or executes shel
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import shutil
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import httpx
 
@@ -22,6 +24,24 @@ OPENROUTER_DATA_DISCLOSURE = (
     "(https://openrouter.ai). API keys, raw credentials, and confidential targets are never transmitted "
     "without explicit acknowledgement. Choose Ollama or built-in qwen3.5:2b for 100% local inference."
 )
+
+_LOCAL_AI_HOSTS = {"127.0.0.1", "localhost", "::1", "host.docker.internal", "ollama"}
+
+
+def is_local_ai_endpoint(url: str) -> bool:
+    host = (urlparse((url or "").strip()).hostname or "").lower()
+    return host in _LOCAL_AI_HOSTS or host.startswith("127.")
+
+
+TASK_GUIDANCE: Dict[str, str] = {
+    "analyze_http": "Analyze the HTTP request/response excerpt, security headers, cookies, auth flow, and highlight potential defensive weaknesses (without exploit payloads).",
+    "analyze_js": "Analyze the JavaScript/TypeScript snippet or discovered endpoints/parameters, flag potential logic flaws, exposed internal routes, or sensitive storage risks.",
+    "suggest_next_steps": "Recommend prioritized, safe, non-destructive verification steps for the engineer based on the observed services, endpoints, or findings.",
+    "false_positive_check": "Evaluate whether the evidence genuinely proves a security issue or indicates a likely false positive / distro backport caveat, stating what manual check confirms it.",
+    "owasp_cwe_map": "Map the described findings precisely to CWE IDs and OWASP Top 10 / API Top 10 categories with technical rationale.",
+    "dedup_review": "Identify overlapping or duplicate findings across scanners and explain how to consolidate them cleanly without losing evidence.",
+    "remediation_plan": "Provide prioritized, actionable hardening steps and configuration examples for engineering remediation.",
+}
 
 BUILTIN_QWEN_METADATA = {
     "model_id": "qwen3.5:2b",
@@ -45,9 +65,24 @@ class AIService:
     def get_config_public(self) -> Dict[str, Any]:
         cfg = self.db.get_setting("ai_config", {}) or {}
         has_key = self.vault.has_secret("openrouter_api_key")
+        local_only = bool(cfg.get("local_ai_only", True))
+        master_disabled = bool(cfg.get("master_ai_disabled", False))
+        eff_provider = "none" if master_disabled else cfg.get("provider", "none")
+        if local_only and eff_provider == "openrouter":
+            privacy_mode = "local_only_blocked_cloud"
+        elif master_disabled or eff_provider == "none":
+            privacy_mode = "disabled"
+        elif local_only:
+            privacy_mode = "local_only"
+        else:
+            privacy_mode = "external_openrouter" if eff_provider == "openrouter" else "local_and_external_enabled"
+
         return {
-            "master_ai_disabled": bool(cfg.get("master_ai_disabled", False)),
-            "provider": "none" if cfg.get("master_ai_disabled") else cfg.get("provider", "none"),
+            "master_ai_disabled": master_disabled,
+            "local_ai_only": local_only,
+            "privacy_mode": privacy_mode,
+            "provider": eff_provider,
+            "ollama_binary_detected": bool(shutil.which("ollama")),
             "openrouter_has_key": has_key,
             "openrouter_key_masked": self.vault.mask_secret("openrouter_api_key") if has_key else None,
             "openrouter_model": cfg.get("openrouter_model", "openai/gpt-4o-mini"),
@@ -68,6 +103,7 @@ class AIService:
             "ai_config",
             {
                 "master_ai_disabled": req.master_ai_disabled,
+                "local_ai_only": req.local_ai_only,
                 "provider": "none" if req.master_ai_disabled else req.provider,
                 "openrouter_model": req.openrouter_model,
                 "openrouter_custom_model": req.openrouter_custom_model,
@@ -91,6 +127,8 @@ class AIService:
     async def test_ollama(self, ollama_url: Optional[str] = None) -> Dict[str, Any]:
         cfg = self.get_config_public()
         base = (ollama_url or cfg["ollama_url"]).rstrip("/")
+        if cfg["local_ai_only"] and not is_local_ai_endpoint(base):
+            return {"connected": False, "url": base, "models": [], "qwen_2b_ready": False, "error": "Local AI Only mode blocks non-local endpoints."}
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(f"{base}/api/tags")
@@ -100,6 +138,28 @@ class AIService:
                 return {"connected": True, "url": base, "models": models, "qwen_2b_ready": qwen_ready, "error": None}
         except Exception as exc:
             return {"connected": False, "url": base, "models": [], "qwen_2b_ready": False, "error": redact_secrets(str(exc))}
+
+    async def get_privacy_status(self) -> Dict[str, Any]:
+        cfg = self.get_config_public()
+        ollama_probe = await self.test_ollama(cfg["ollama_url"])
+        return {
+            "local_ai_only": cfg["local_ai_only"],
+            "master_ai_disabled": cfg["master_ai_disabled"],
+            "privacy_mode": cfg["privacy_mode"],
+            "provider": cfg["provider"],
+            "ollama_binary_detected": cfg["ollama_binary_detected"],
+            "ollama_running": ollama_probe["connected"],
+            "ollama_models": ollama_probe["models"],
+            "cloud_ai_blocked": bool(cfg["local_ai_only"] or cfg["master_ai_disabled"]),
+        }
+
+    def _active_vault_secrets(self) -> List[str]:
+        out: List[str] = []
+        for k in ("openrouter_api_key", "wpscan_api_key", "burp_rest_api_key"):
+            val = self.vault.get_secret(k)
+            if val:
+                out.append(val)
+        return out
 
     async def pull_builtin_qwen(self, endpoint: Optional[str] = None) -> Dict[str, Any]:
         cfg = self.get_config_public()
@@ -114,6 +174,9 @@ class AIService:
             return {"pulled": False, "model": model_id, "error": redact_secrets(str(exc))}
 
     async def test_openrouter(self) -> Dict[str, Any]:
+        cfg = self.get_config_public()
+        if cfg["local_ai_only"]:
+            return {"connected": False, "error": "Local AI Only Privacy Mode is active; external OpenRouter requests are blocked."}
         key = self.vault.get_secret("openrouter_api_key")
         if not key:
             return {"connected": False, "error": "No OpenRouter API key stored in OS credential vault."}
@@ -142,12 +205,17 @@ class AIService:
             raise ValueError("AI features are currently disabled. CyberReconix operates deterministically without AI.")
 
         provider = cfg["provider"]
+        if cfg["local_ai_only"] and provider == "openrouter":
+            raise ValueError("Local AI Only Privacy Mode is enabled. External cloud AI (OpenRouter) is blocked.")
+
+        guidance = TASK_GUIDANCE.get(req.task_type, "")
         system_prompt = (
             "You are the CyberReconix defensive security analyst assistant. "
             "Explain findings, map to CWE and OWASP Top 10, summarize outputs, and provide defensive remediation. "
-            "Never suggest exploitation payloads, credential attacks, or scope bypasses, and never override evidence-based severity."
-        )
-        safe_context = redact_secrets(context_text[:8000])
+            "Never suggest exploitation payloads, credential attacks, or scope bypasses, and never override evidence-based severity. "
+            + guidance
+        ).strip()
+        safe_context = redact_secrets(context_text[:8000], self._active_vault_secrets())
         user_prompt = f"Task: {req.task_type}\n"
         if req.question:
             user_prompt += f"User Question: {req.question}\n"
@@ -155,8 +223,10 @@ class AIService:
 
         if provider in ("ollama", "builtin_qwen"):
             base_url = (cfg["builtin_qwen_endpoint"] if provider == "builtin_qwen" else cfg["ollama_url"]).rstrip("/")
+            if cfg["local_ai_only"] and not is_local_ai_endpoint(base_url):
+                raise ValueError(f"Local AI Only mode blocks non-local endpoint: {base_url}")
             model_id = cfg["builtin_qwen_model"] if provider == "builtin_qwen" else cfg["ollama_model"]
-            payload = {
+            payload: Dict[str, Any] = {
                 "model": model_id,
                 "stream": False,
                 "messages": [
@@ -164,14 +234,16 @@ class AIService:
                     {"role": "user", "content": user_prompt},
                 ],
             }
+            if "qwen3" in model_id.lower():
+                payload["think"] = False
             try:
-                async with httpx.AsyncClient(timeout=45.0) as client:
+                async with httpx.AsyncClient(timeout=120.0) as client:
                     resp = await client.post(f"{base_url}/api/chat", json=payload)
                     resp.raise_for_status()
                     msg = (resp.json().get("message") or {}).get("content", "")
-                    return {"provider": provider, "model": model_id, "response": msg}
+                    return {"provider": provider, "model": model_id, "privacy_mode": "local_only", "response": msg}
             except Exception as exc:
-                raise RuntimeError(f"Local AI ({provider}) connection failed: {redact_secrets(str(exc))}") from exc
+                raise RuntimeError(f"Local AI ({provider}) connection failed: {type(exc).__name__}: {redact_secrets(str(exc))}") from exc
 
         if provider == "openrouter":
             if not cfg["openrouter_disclosure_accepted"] and not req.confirm_external_transmission:

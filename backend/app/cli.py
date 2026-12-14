@@ -153,7 +153,7 @@ async def _run_doctor(*, as_json: bool = False) -> int:
     return 0 if all(pkg_status.values()) else 1
 
 
-async def _run_update_cli(*, yes: bool = False, docker: bool = False, repo: Optional[str] = None) -> int:
+async def _run_update_cli(*, yes: bool = False, docker: bool = False, repo: Optional[str] = None, break_system_packages: bool = False) -> int:
     container = _get_container()
     target_slug = repo or container.updater.get_repo_slug()
     print(f"Checking updates for {APP_NAME} v{APP_VERSION} ({target_slug})...")
@@ -167,12 +167,18 @@ async def _run_update_cli(*, yes: bool = False, docker: bool = False, repo: Opti
         return 0
     if status.get("release_notes"):
         print("\nRelease notes:\n" + status["release_notes"][:1000])
+    if break_system_packages:
+        print("[WARN] --break-system-packages selected: overrides PEP 668 system-package protection only if running outside a virtual environment on Linux.")
     if not yes:
         ans = input("\nCreate backup and apply verified update? [y/N]: ").strip().lower()
         if ans not in ("y", "yes"):
             print("Update aborted cleanly.")
             return 0
-    result = await container.updater.apply_git_update(docker=docker, target_tag=status.get("tag_name"))
+    result = await container.updater.apply_git_update(
+        docker=docker,
+        target_tag=status.get("tag_name"),
+        break_system_packages=break_system_packages,
+    )
     print(json.dumps(result, indent=2))
     return 0 if result.get("updated") else 1
 
@@ -327,6 +333,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--strict", action="store_true", help="Return exit code 10 from --check-tool-status if any optional tool is missing")
     parser.add_argument("--json", action="store_true", help="Emit structured JSON output for --doctor or --check-tool-status")
     parser.add_argument("--update", action="store_true", help="Check GitHub releases, backup data, and safely update CyberReconix")
+    parser.add_argument(
+        "--break-system-packages",
+        action="store_true",
+        help="Explicit opt-in for Linux non-venv PEP 668 pip upgrades during --update (prefer virtualenvs)",
+    )
     parser.add_argument("--repo", default=None, help="Override GitHub owner/repo slug for --update")
     parser.add_argument("--update-tools", action="store_true", help="Safely update integrated external security tools independently")
     parser.add_argument("--tools", default=None, help="Comma-separated tool names for --update-tools (e.g. nmap,nuclei)")
@@ -349,7 +360,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.doctor:
         return asyncio.run(_run_doctor(as_json=args.json))
     if args.update:
-        return asyncio.run(_run_update_cli(yes=args.yes, docker=args.docker, repo=args.repo))
+        return asyncio.run(
+            _run_update_cli(
+                yes=args.yes,
+                docker=args.docker,
+                repo=args.repo,
+                break_system_packages=args.break_system_packages,
+            )
+        )
     if args.update_tools:
         return asyncio.run(_run_update_tools_cli(tools_arg=args.tools, docker=args.docker, yes=args.yes))
     if args.backup:

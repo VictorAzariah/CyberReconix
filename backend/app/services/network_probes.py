@@ -407,3 +407,138 @@ def probe_http_infra_api(host: str, port: int, kind: str, timeout_sec: float = 4
             return {"responded": True, "url": url_base + path, "status_code": r.status_code, "body": r.text[:400]}
     except Exception as exc:
         return {"responded": False, "error": str(exc)}
+
+
+def probe_ftps_posture(host: str, port: int = 990, timeout_sec: float = 4.0) -> Dict[str, Any]:
+    """Check implicit FTPS (port 990) TLS banner without brute-forcing credentials."""
+    import ssl
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((host, port), timeout=timeout_sec) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                banner = ssock.recv(512).decode("utf-8", errors="ignore").strip()
+                return {
+                    "is_ftps": ("220" in banner or "ftp" in banner.lower()),
+                    "tls_version": ssock.version() or "",
+                    "banner": banner[:200],
+                }
+    except Exception as exc:
+        return {"is_ftps": False, "error": str(exc)}
+
+
+def probe_dns_recursion(host: str, port: int = 53, timeout_sec: float = 3.0) -> Dict[str, Any]:
+    """Send a single standard DNS query with RD=1 over UDP/TCP to detect open recursion (RA bit)."""
+    # Query header: ID=0x4352, RD=1 (0x0100), QDCOUNT=1, qname=example.com TYPE A IN
+    q = b"\x43\x52\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout_sec)
+            s.sendto(q, (host, port))
+            resp, _ = s.recvfrom(512)
+        if len(resp) >= 4 and resp[:2] == b"\x43\x52":
+            flags = struct.unpack(">H", resp[2:4])[0]
+            ra = bool(flags & 0x0080)
+            rcode = flags & 0x000F
+            return {"is_dns": True, "recursion_available": ra and rcode == 0, "rcode": rcode}
+        return {"is_dns": False}
+    except Exception as exc:
+        return {"is_dns": False, "error": str(exc)}
+
+
+def probe_netbios_nbns(host: str, port: int = 137, timeout_sec: float = 3.0) -> Dict[str, Any]:
+    """Send NetBIOS Node Status (NBSTAT) UDP 137 request safely."""
+    pkt = b"\x43\x53\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00\x00\x21\x00\x01"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout_sec)
+            s.sendto(pkt, (host, port))
+            resp, _ = s.recvfrom(1024)
+        if len(resp) > 56:
+            return {"is_nbns": True, "response_bytes": len(resp), "raw_preview": resp[:96].hex()}
+        return {"is_nbns": False}
+    except Exception as exc:
+        return {"is_nbns": False, "error": str(exc)}
+
+
+def probe_kerberos_posture(host: str, port: int = 88, timeout_sec: float = 3.5) -> Dict[str, Any]:
+    """Non-destructive TCP reachability & minimal length-prefixed framing check on Kerberos KDC."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout_sec) as sock:
+            # Send empty 4-byte length prefix test safely (no auth spraying)
+            sock.sendall(b"\x00\x00\x00\x02\x30\x00")
+            resp = sock.recv(256)
+            return {"is_kerberos_open": True, "response_bytes": len(resp)}
+    except Exception as exc:
+        return {"is_kerberos_open": False, "error": str(exc)}
+
+
+def probe_oracle_tns(host: str, port: int = 1521, timeout_sec: float = 4.0) -> Dict[str, Any]:
+    """Probe Oracle TNS Listener with minimal CONNECT/version handshake safely."""
+    connect_data = b"(DESCRIPTION=(CONNECT_DATA=(COMMAND=ping)))"
+    pkt_len = 58 + len(connect_data)
+    hdr = struct.pack(">HHBBHH", pkt_len, 0, 1, 0, 0x0139, 0x012C) + b"\x00" * 44
+    # Simpler TNS Connect header with minimal offset
+    tns_data_off = 34
+    simple_hdr = (
+        struct.pack(">H", 34 + len(connect_data))
+        + b"\x00\x00\x01\x00\x00\x00"
+        + struct.pack(">HHHHH", 0x0139, 0x012C, 0x0800, 0x7FFF, 0x0800)
+        + b"\x00\x00\x00\x01"
+        + struct.pack(">HH", len(connect_data), tns_data_off)
+        + b"\x00" * 12
+    )
+    try:
+        with socket.create_connection((host, port), timeout=timeout_sec) as sock:
+            sock.sendall(simple_hdr + connect_data)
+            resp = sock.recv(512)
+            if len(resp) >= 8 and resp[4] in (2, 4, 5, 11):  # Accept / Refuse / Redirect / Resend
+                return {"is_oracle_tns": True, "packet_type": resp[4], "raw_preview": resp[:120].decode("ascii", errors="ignore")}
+            return {"is_oracle_tns": len(resp) > 0, "response_bytes": len(resp)}
+    except Exception as exc:
+        return {"is_oracle_tns": False, "error": str(exc)}
+
+
+def probe_tftp_readiness(host: str, port: int = 69, timeout_sec: float = 3.0) -> Dict[str, Any]:
+    """Detect exposed TFTP UDP/69 service via harmless non-existent file RRQ returning ERROR opcode 5."""
+    rrq = b"\x00\x01__cyberreconix_probe_nonexistent__\x00octet\x00"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout_sec)
+            s.sendto(rrq, (host, port))
+            resp, _ = s.recvfrom(512)
+        if len(resp) >= 4 and resp[:2] == b"\x00\x05":
+            return {"is_tftp": True, "error_msg": resp[4:].split(b"\x00")[0].decode("ascii", errors="ignore")}
+        return {"is_tftp": False}
+    except Exception as exc:
+        return {"is_tftp": False, "error": str(exc)}
+
+
+def probe_ike_ipsec_isakmp(host: str, port: int = 500, timeout_sec: float = 3.0) -> Dict[str, Any]:
+    """Detect UDP/500 IKE/IPsec VPN endpoint cleanly via non-intrusive ISAKMP header."""
+    # Initiator cookie + Responder=0 + NextPayload=0 + Ver=1.0 + Exchange=2 + Flags=0 + MsgID=0 + Len=28
+    pkt = b"CYBERREC" + b"\x00" * 8 + b"\x00\x10\x02\x00" + b"\x00\x00\x00\x00" + struct.pack(">I", 28)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout_sec)
+            s.sendto(pkt, (host, port))
+            resp, _ = s.recvfrom(512)
+        if len(resp) >= 28:
+            return {"is_ike_vpn": True, "response_bytes": len(resp)}
+        return {"is_ike_vpn": False}
+    except Exception as exc:
+        return {"is_ike_vpn": False, "error": str(exc)}
+
+
+def probe_dhcp_exposure(host: str, port: int = 67, timeout_sec: float = 2.5) -> Dict[str, Any]:
+    """Passive/safe UDP/67 BOOTP status check."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout_sec)
+            # Minimal invalid BOOTP packet to elicit ICMP/port status only; never exhaust DHCP pool
+            s.sendto(b"\x01\x01\x06\x00CYBR" + b"\x00" * 232, (host, port))
+            resp, _ = s.recvfrom(512)
+            return {"responded": len(resp) >= 240, "response_bytes": len(resp)}
+    except Exception as exc:
+        return {"responded": False, "error": str(exc)}

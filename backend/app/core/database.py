@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -279,6 +280,60 @@ def _build_schema_statements(is_postgres: bool) -> List[str]:
             cached_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS cve_intel_cache (
+            cache_key TEXT PRIMARY KEY,
+            vendor TEXT DEFAULT '',
+            product TEXT DEFAULT '',
+            version TEXT DEFAULT '',
+            cpe TEXT DEFAULT '',
+            confidence TEXT DEFAULT 'not_enough_information',
+            cves_json TEXT NOT NULL DEFAULT '[]',
+            sources_json TEXT NOT NULL DEFAULT '[]',
+            fetched_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS burp_http_history (
+            id TEXT PRIMARY KEY,
+            project_id TEXT DEFAULT '',
+            method TEXT NOT NULL,
+            url TEXT NOT NULL,
+            status_code INTEGER DEFAULT 0,
+            request_raw TEXT DEFAULT '',
+            response_raw TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS api_assessments (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            assessment_run_id TEXT DEFAULT '',
+            spec_type TEXT DEFAULT 'openapi',
+            base_url TEXT NOT NULL,
+            auth_mode TEXT DEFAULT 'none',
+            endpoints_count INTEGER NOT NULL DEFAULT 0,
+            endpoints_json TEXT NOT NULL DEFAULT '[]',
+            findings_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS scheduled_scans (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            module TEXT NOT NULL,
+            interval_minutes INTEGER NOT NULL DEFAULT 1440,
+            risk_level TEXT NOT NULL DEFAULT 'low',
+            config_json TEXT NOT NULL DEFAULT '{}',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_run_at TEXT DEFAULT '',
+            next_run_at TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
     ]
 
 
@@ -363,7 +418,28 @@ class Database:
             for stmt in stmts:
                 conn.execute(stmt)
             self._migrate_sqlite_columns(conn)
+            self._migrate_postgres_columns(conn)
             self._seed_default_profiles(conn)
+
+    def _migrate_postgres_columns(self, conn: _DBSession) -> None:
+        if not self.is_postgres:
+            return
+        pg_migrations = [
+            ("tasks", "risk_level", "TEXT NOT NULL DEFAULT 'low'"),
+            ("tasks", "module", "TEXT DEFAULT ''"),
+            ("tasks", "pid", "INTEGER"),
+            ("tasks", "memory_mb", "REAL DEFAULT 0.0"),
+            ("tasks", "cpu_percent", "REAL DEFAULT 0.0"),
+            ("assessment_runs", "risk_level", "TEXT NOT NULL DEFAULT 'low'"),
+            ("findings", "likelihood", "TEXT DEFAULT 'medium'"),
+            ("findings", "reproduction_summary", "TEXT DEFAULT ''"),
+            ("findings", "evidence_source_type", "TEXT NOT NULL DEFAULT 'scanner_detected'"),
+            ("findings", "http_request_excerpt", "TEXT DEFAULT ''"),
+            ("findings", "http_response_excerpt", "TEXT DEFAULT ''"),
+            ("findings", "finding_category", "TEXT DEFAULT ''"),
+        ]
+        for tbl, col, col_def in pg_migrations:
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {col_def}")
 
     def _migrate_sqlite_columns(self, conn: _DBSession) -> None:
         if self.is_postgres:
@@ -371,11 +447,23 @@ class Database:
         # Safe additive migrations for pre-existing CyberReconix/legacy databases
         migrations = [
             ("tasks", "checkpoint_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("tasks", "risk_level", "TEXT NOT NULL DEFAULT 'low'"),
+            ("tasks", "module", "TEXT DEFAULT ''"),
+            ("tasks", "pid", "INTEGER"),
+            ("tasks", "memory_mb", "REAL DEFAULT 0.0"),
+            ("tasks", "cpu_percent", "REAL DEFAULT 0.0"),
+            ("assessment_runs", "risk_level", "TEXT NOT NULL DEFAULT 'low'"),
             ("findings", "technical_impact", "TEXT DEFAULT ''"),
             ("findings", "owasp_category", "TEXT DEFAULT ''"),
             ("findings", "raw_output", "TEXT DEFAULT ''"),
             ("findings", "screenshot_path", "TEXT DEFAULT ''"),
             ("findings", "tool_version", "TEXT DEFAULT ''"),
+            ("findings", "likelihood", "TEXT DEFAULT 'medium'"),
+            ("findings", "reproduction_summary", "TEXT DEFAULT ''"),
+            ("findings", "evidence_source_type", "TEXT NOT NULL DEFAULT 'scanner_detected'"),
+            ("findings", "http_request_excerpt", "TEXT DEFAULT ''"),
+            ("findings", "http_response_excerpt", "TEXT DEFAULT ''"),
+            ("findings", "finding_category", "TEXT DEFAULT ''"),
         ]
         for tbl, col, col_def in migrations:
             cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
@@ -625,6 +713,213 @@ class Database:
             "cached_at": now,
         }
 
+    def save_api_assessment(
+        self,
+        *,
+        project_id: str,
+        assessment_run_id: str = "",
+        spec_type: str = "openapi",
+        base_url: str,
+        auth_mode: str = "none",
+        endpoints: List[Dict[str, Any]],
+        findings_count: int = 0,
+    ) -> Dict[str, Any]:
+        aid = f"api-{uuid.uuid4().hex[:12]}"
+        now = utcnow_iso()
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO api_assessments (
+                    id, project_id, assessment_run_id, spec_type, base_url,
+                    auth_mode, endpoints_count, endpoints_json, findings_count, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    aid,
+                    project_id,
+                    assessment_run_id,
+                    spec_type,
+                    base_url,
+                    auth_mode,
+                    len(endpoints),
+                    json.dumps(endpoints),
+                    int(findings_count),
+                    now,
+                ),
+            )
+            row = row_to_dict(conn.execute("SELECT * FROM api_assessments WHERE id = ?", (aid,)).fetchone())
+        if row:
+            row["endpoints"] = json.loads(row.pop("endpoints_json", "[]"))
+        return row or {"id": aid}
+
+    def list_api_assessments(self, project_id: str) -> List[Dict[str, Any]]:
+        with self.connection() as conn:
+            rows = rows_to_dicts(
+                conn.execute(
+                    "SELECT * FROM api_assessments WHERE project_id = ? ORDER BY created_at DESC",
+                    (project_id,),
+                ).fetchall()
+            )
+        for r in rows:
+            try:
+                r["endpoints"] = json.loads(r.pop("endpoints_json", "[]"))
+            except Exception:
+                r["endpoints"] = []
+        return rows
+
+    def create_schedule(
+        self,
+        *,
+        project_id: str,
+        name: str,
+        module: str,
+        interval_minutes: int = 1440,
+        risk_level: str = "low",
+        config: Optional[Dict[str, Any]] = None,
+        enabled: bool = True,
+    ) -> Dict[str, Any]:
+        sid = f"sch-{uuid.uuid4().hex[:12]}"
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        next_dt = (now_dt + timedelta(minutes=max(5, int(interval_minutes)))).isoformat()
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO scheduled_scans (
+                    id, project_id, name, module, interval_minutes, risk_level,
+                    config_json, enabled, last_run_at, next_run_at, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+                """,
+                (
+                    sid,
+                    project_id,
+                    name.strip(),
+                    module.strip(),
+                    max(5, int(interval_minutes)),
+                    risk_level or "low",
+                    json.dumps(config or {}),
+                    1 if enabled else 0,
+                    next_dt,
+                    now,
+                ),
+            )
+            row = row_to_dict(conn.execute("SELECT * FROM scheduled_scans WHERE id = ?", (sid,)).fetchone())
+        if row:
+            row["enabled"] = bool(row.get("enabled", 1))
+            row["config"] = json.loads(row.pop("config_json", "{}"))
+        return row or {"id": sid}
+
+    def list_schedules(self, project_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self.connection() as conn:
+            if project_id:
+                rows = rows_to_dicts(
+                    conn.execute(
+                        "SELECT * FROM scheduled_scans WHERE project_id = ? ORDER BY created_at DESC",
+                        (project_id,),
+                    ).fetchall()
+                )
+            else:
+                rows = rows_to_dicts(
+                    conn.execute("SELECT * FROM scheduled_scans ORDER BY created_at DESC").fetchall()
+                )
+        for r in rows:
+            r["enabled"] = bool(r.get("enabled", 1))
+            try:
+                r["config"] = json.loads(r.pop("config_json", "{}"))
+            except Exception:
+                r["config"] = {}
+        return rows
+
+    def get_schedule(self, schedule_id: str) -> Optional[Dict[str, Any]]:
+        with self.connection() as conn:
+            row = row_to_dict(conn.execute("SELECT * FROM scheduled_scans WHERE id = ?", (schedule_id,)).fetchone())
+        if row:
+            row["enabled"] = bool(row.get("enabled", 1))
+            try:
+                row["config"] = json.loads(row.pop("config_json", "{}"))
+            except Exception:
+                row["config"] = {}
+        return row
+
+    def delete_schedule(self, schedule_id: str) -> bool:
+        with self.connection() as conn:
+            cur = conn.execute("DELETE FROM scheduled_scans WHERE id = ?", (schedule_id,))
+            return (cur.rowcount or 0) > 0
+
+    def toggle_schedule(self, schedule_id: str, enabled: bool) -> Optional[Dict[str, Any]]:
+        with self.connection() as conn:
+            conn.execute("UPDATE scheduled_scans SET enabled = ? WHERE id = ?", (1 if enabled else 0, schedule_id))
+        return self.get_schedule(schedule_id)
+
+    def mark_schedule_triggered(self, schedule_id: str) -> Optional[Dict[str, Any]]:
+        sched = self.get_schedule(schedule_id)
+        if not sched:
+            return None
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        next_dt = (now_dt + timedelta(minutes=max(5, int(sched.get("interval_minutes") or 1440)))).isoformat()
+        with self.connection() as conn:
+            conn.execute(
+                "UPDATE scheduled_scans SET last_run_at = ?, next_run_at = ? WHERE id = ?",
+                (now, next_dt, schedule_id),
+            )
+        return self.get_schedule(schedule_id)
+
+    def compute_scan_diff(self, project_id: str, run_a: str, run_b: str) -> Dict[str, Any]:
+        with self.connection() as conn:
+            run_a_row = row_to_dict(
+                conn.execute("SELECT * FROM assessment_runs WHERE project_id = ? AND id = ?", (project_id, run_a)).fetchone()
+            )
+            run_b_row = row_to_dict(
+                conn.execute("SELECT * FROM assessment_runs WHERE project_id = ? AND id = ?", (project_id, run_b)).fetchone()
+            )
+            f_a = rows_to_dicts(
+                conn.execute("SELECT * FROM findings WHERE project_id = ? AND assessment_run_id = ?", (project_id, run_a)).fetchall()
+            )
+            f_b = rows_to_dicts(
+                conn.execute("SELECT * FROM findings WHERE project_id = ? AND assessment_run_id = ?", (project_id, run_b)).fetchall()
+            )
+            p_a = rows_to_dicts(
+                conn.execute("SELECT ip_address, port, protocol, nmap_service, web_url FROM discovered_ports WHERE project_id = ? AND assessment_run_id = ?", (project_id, run_a)).fetchall()
+            )
+            p_b = rows_to_dicts(
+                conn.execute("SELECT ip_address, port, protocol, nmap_service, web_url FROM discovered_ports WHERE project_id = ? AND assessment_run_id = ?", (project_id, run_b)).fetchall()
+            )
+
+        map_a = {r["fingerprint"]: r for r in f_a}
+        map_b = {r["fingerprint"]: r for r in f_b}
+        new_findings = [map_b[k] for k in sorted(set(map_b) - set(map_a))]
+        resolved_findings = [map_a[k] for k in sorted(set(map_a) - set(map_b))]
+        persisting_findings = [map_b[k] for k in sorted(set(map_a) & set(map_b))]
+
+        ports_a = {(r["ip_address"], r["port"], r["protocol"]): r for r in p_a}
+        ports_b = {(r["ip_address"], r["port"], r["protocol"]): r for r in p_b}
+        new_ports = [ports_b[k] for k in sorted(set(ports_b) - set(ports_a))]
+        closed_ports = [ports_a[k] for k in sorted(set(ports_a) - set(ports_b))]
+
+        assets_a = {r.get("asset", "") for r in f_a if r.get("asset")}
+        assets_b = {r.get("asset", "") for r in f_b if r.get("asset")}
+        new_assets = sorted(assets_b - assets_a)
+
+        return {
+            "project_id": project_id,
+            "run_a": run_a_row or {"id": run_a},
+            "run_b": run_b_row or {"id": run_b},
+            "new_findings_count": len(new_findings),
+            "resolved_findings_count": len(resolved_findings),
+            "persisting_findings_count": len(persisting_findings),
+            "new_ports_count": len(new_ports),
+            "closed_ports_count": len(closed_ports),
+            "new_findings": new_findings,
+            "resolved_findings": resolved_findings,
+            "persisting_findings": persisting_findings,
+            "new_ports": new_ports,
+            "closed_ports": closed_ports,
+            "new_assets": new_assets,
+        }
+
 
 def row_to_dict(row: Any) -> Optional[Dict[str, Any]]:
     if row is None:
@@ -634,3 +929,7 @@ def row_to_dict(row: Any) -> Optional[Dict[str, Any]]:
 
 def rows_to_dicts(rows: List[Any]) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
+
+
+def build_cve_cache_key(vendor: str, product: str, version: str, cpe: str = "") -> str:
+    return "|".join([vendor.lower().strip(), product.lower().strip(), version.lower().strip(), cpe.lower().strip()])

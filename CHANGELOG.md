@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.0.0 (2026-12-14)
+
+### Major Feature Expansion & Architecture Upgrade
+- **Version 2.0.0 & Docker Project Standardization**: Unified `v2.0.0` metadata across `backend/app/config.py`, `pyproject.toml`, `setup.py`, `frontend/package.json`, and `docker-compose.yml` (`name: cyberreconix` eliminating folder-derived container names).
+- **Updated Bundled Recon Modules**: Integrated updated **PathPlunderer v4.3** (preserving `modes/fuzz.py`, `modes/xmlrpc.py`, and **74** wordlists under `wordlists/pathplunderer/`) and **EndpointGalaxy v4.3.0** (`reporting.py` and updated CLI/in-process adapters).
+- **Risk-Based Assessment Profiles (`LOW` / `MEDIUM` / `HIGH`)**: Added `risk_profiles.py` and `RiskSelectorPanel` across Network, Web, API, Red Team, and Cloud modules — changing Nmap `-T2`/`-T3` rates and NSE scripts, switching Nuclei between safe tags (`LOW`) and default `nuclei -u` excluding DoS/exploit/brute (`MEDIUM`/`HIGH`), toggling Kiterunner/SQLi validation, and enforcing explicit `approve_high_risk_intrusive` approval for `HIGH`.
+- **Dedicated API Security Assessment Module & Kiterunner**: Built `ApiAssessor`, `KiterunnerAdapter`, `api_assessments` persistence, and `ApiAssessmentPage.tsx` supporting OpenAPI v2/v3, Postman v2.x, WSDL XML, JS/TS route fusion, OWASP API Top 10 posture checks, JWT claim inspection, and optional dual-token BOLA/BFLA testing.
+- **JavaScript & TypeScript Deep Analyzer**: Added `js_analyzer.py` with `.js`/`.ts`/sourcemap crawling, deduplicated endpoint/method/parameter extraction, Shannon entropy secret classification (`confirmed_secret` vs `potential_sensitive` vs `false_positives_suppressed`), internal URL discovery, and weak client crypto detection.
+- **SQLMap + Ghauri Integration**: Added `SQLiAssessmentAdapter` enforcing non-destructive verification (`--level=1 --risk=1`, blocking `--dump`/`--os-shell`/`--sql-shell`) with `SQLMap -> Ghauri` compatibility fallback tracking and evidence logging.
+- **Optional BloodHound & `bloodhound-python`**: Added `BloodHoundAdapter` with explicit authorization gate, AD collection runner, and ZIP/JSON importer (`Kerberoastable`, `AS-REP Roastable`, `Unconstrained Delegation`) without auto-starting Neo4j services.
+- **Nmap & Nuclei Version Intelligence**: Added `VersionIntelService` + `cve_intel_cache` with CPE/banner normalization, distro backport awareness (`Ubuntu`, `Debian`, `el8/el9`, `Alpine`), and calibrated confidence scoring (`confirmed`, `likely_affected`, `potentially_affected`).
+- **Edition-Aware Burp Suite Controls & WPScan Key Vault**: Exposed Burp Community vs Professional capabilities, active Pro REST scan start/stop, persisted `burp_http_history`, and encrypted OS-vaulted WPScan API key controls with secret scrubbing.
+- **Local AI Only Privacy Mode & Enhanced Ollama Prompts**: Enforced `local_ai_only` (blocking OpenRouter when active), `qwen3` fast thinking toggle, secret vault scrubbing before prompts, live privacy indicator badge, and `analyze_http`, `analyze_js`, `suggest_next_steps`, and `false_positive_check` modes.
+- **Upgraded 20-Field Module Reports, Historical Diff, Schedules, Live Telemetry & Light Mode**: Filtered HTML/DOCX/PDF reports (`?module=`), 20-field per-finding structure, optional Playwright endpoint screenshots, `/api/projects/{id}/diff`, `/api/schedules`, child subprocess `PID` / `RAM` / `CPU` telemetry, opt-in `--break-system-packages`, and High-Contrast Light Mode toggle alongside Dark `#000000` default.
+
 ## v1.2.0 (2026-12-13)
 
 ### Added & Hardened

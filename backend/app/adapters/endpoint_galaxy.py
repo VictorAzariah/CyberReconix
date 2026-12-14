@@ -1,5 +1,5 @@
 """
-Integrated EndpointGalaxy v4.2.0 (MIT License) adapter.
+Integrated EndpointGalaxy v4.3.0 (MIT License) adapter.
 Executes EndpointGalaxy directly from the bundled Python module in passive-first mode
 or approval-gated active recon inside the Red Team Reconnaissance workflow.
 """
@@ -46,7 +46,7 @@ def build_passive_endpoint_galaxy_command(tool_path: str, domain: str, company_n
 
 
 class EndpointGalaxyAdapter:
-    """In-process & CLI integration wrapper for EndpointGalaxy v4.2.0."""
+    """In-process & CLI integration wrapper for EndpointGalaxy v4.3.0."""
 
     def __init__(self, custom_path: Optional[str] = None) -> None:
         self.binary = find_endpoint_galaxy(custom_path)
@@ -153,7 +153,9 @@ class EndpointGalaxyAdapter:
                 "unresolved": unresolved,
                 "wildcards": wildcards,
                 "takeover_findings": takeovers,
+                "sensitive_findings": parsed.get("sensitive_findings") or [],
                 "endpoints": endpoints_info,
+                "html_report_generated": (out_dir / "report.html").is_file(),
                 "raw_report": parsed,
             }
 

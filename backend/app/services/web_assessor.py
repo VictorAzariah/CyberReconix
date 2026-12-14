@@ -443,6 +443,38 @@ class WebAssessor:
             cms_findings = await run_cms_passive_hygiene(str(resp.url), client)
             findings.extend(cms_findings)
 
+            # Login form & interesting GET/POST parameter extraction
+            form_candidates: List[Dict[str, Any]] = []
+            for fm in re.finditer(r"<form\b([^>]*)>(.*?)</form>", body_sample, re.I | re.S):
+                attrs, inner = fm.group(1), fm.group(2)
+                action_m = re.search(r'action=["\']([^"\']*)["\']', attrs, re.I)
+                method_m = re.search(r'method=["\']([^"\']*)["\']', attrs, re.I)
+                inputs = re.findall(r'<input\b[^>]*name=["\']([^"\']+)["\']', inner, re.I)
+                has_pw = bool(re.search(r'type=["\']password["\']', inner, re.I))
+                form_candidates.append({
+                    "action": urljoin(str(resp.url), action_m.group(1)) if action_m else str(resp.url),
+                    "method": (method_m.group(1) if method_m else "GET").upper(),
+                    "inputs": inputs[:20],
+                    "is_login_form": has_pw,
+                })
+            query_params = [kv.split("=", 1)[0] for kv in urlparse(str(resp.url)).query.split("&") if "=" in kv]
+            all_param_names = sorted({*query_params, *(inp for f in form_candidates for inp in f["inputs"])})
+            interesting_names = [
+                p for p in all_param_names
+                if p.lower() in {"id", "user", "account", "redirect", "url", "next", "file", "path", "search", "query", "callback", "token"}
+            ]
+            if form_candidates or interesting_names:
+                findings.append({
+                    "title": "Login Forms / Interesting Parameters Identified for Contextual Testing",
+                    "severity": "informational",
+                    "confidence": "high",
+                    "cwe": "CWE-20",
+                    "affected_endpoint": str(resp.url),
+                    "evidence": f"Forms={len(form_candidates)} (login={sum(1 for f in form_candidates if f['is_login_form'])}) | Parameters={all_param_names} | Priority={interesting_names}",
+                    "description": "Identified HTML forms and contextually sensitive parameters for targeted non-destructive validation (e.g., SQLi/XSS/SSRF/IDOR).",
+                    "recommended_fix": "Apply parameterized queries, server-side authorization checks, CSRF tokens, and allowlisted redirect validation.",
+                })
+
             # Metadata endpoints
             base_root = f"{urlparse(str(resp.url)).scheme}://{urlparse(str(resp.url)).netloc}/"
             meta_results: Dict[str, Any] = {}
@@ -501,5 +533,8 @@ class WebAssessor:
             "technologies": technologies,
             "tls": tls_info,
             "metadata_endpoints": meta_results,
+            "html_sample": body_sample,
+            "forms": form_candidates,
+            "interesting_parameters": interesting_names,
             "findings": findings,
         }

@@ -3,7 +3,7 @@ Cross-platform Tool Manager for CyberReconix:
 - Read-only tool & cross-environment status auditing (`--check-tool-status`)
 - Independent, checksum/package-manager-backed external tool updates (`--update-tools`)
 - Rich registry metadata (categories, OS support, rate limits, risk tiers, last execution telemetry)
-- Strict protection of updated local PathPlunderer v4.3 & EndpointGalaxy v4.2.0 modules
+- Strict protection of updated local PathPlunderer v4.3 & EndpointGalaxy v4.3.0 modules
 """
 
 from __future__ import annotations
@@ -21,10 +21,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.adapters.base import ToolInfo, probe_version
+from app.adapters.bloodhound_adapter import find_bloodhound_gui, find_bloodhound_python
 from app.adapters.endpoint_galaxy import find_endpoint_galaxy
+from app.adapters.kiterunner_adapter import find_kiterunner
 from app.adapters.nmap_adapter import find_nmap, has_raw_socket_privileges
 from app.adapters.nuclei_adapter import find_nuclei
 from app.adapters.path_discovery import find_feroxbuster, find_gobuster, find_pathplunderer
+from app.adapters.sqli_adapter import find_ghauri, find_sqlmap
 from app.adapters.tool_registry import TOOL_BY_NAME, TOOL_REGISTRY
 from app.adapters.trivy_adapter import find_trivy
 from app.adapters.web_tools import find_httpx_bin, find_wpscan_bin, find_zap_bin
@@ -130,6 +133,16 @@ class ToolManager:
             return find_zap_bin(custom)
         if name == "wpscan":
             return find_wpscan_bin(custom)
+        if name == "sqlmap":
+            return find_sqlmap(custom)
+        if name == "ghauri":
+            return find_ghauri(custom)
+        if name == "kiterunner":
+            return find_kiterunner(custom)
+        if name == "bloodhound_python":
+            return find_bloodhound_python(custom)
+        if name == "bloodhound":
+            return find_bloodhound_gui(custom)
         if name == "burpsuite":
             if platform.system() == "Windows":
                 local = Path(os.environ.get("LOCALAPPDATA", ""))
@@ -368,23 +381,49 @@ class ToolManager:
         *,
         include_env_probes: bool = False,
     ) -> Dict[str, Any]:
+        """Coalesce concurrent in-flight tool inventory probes and bound subprocess concurrency."""
+        loop = asyncio.get_running_loop()
+        inflight = getattr(self, "_inflight_checks", None)
+        if inflight is None:
+            inflight = {}
+            self._inflight_checks = inflight
+        key = (id(loop), include_env_probes, tuple(sorted((custom_paths or {}).items())))
+        existing = inflight.get(key)
+        if existing is not None and not existing.done():
+            return await asyncio.shield(existing)
+
+        task = loop.create_task(self._check_all_impl(custom_paths, include_env_probes=include_env_probes))
+        inflight[key] = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if inflight.get(key) is task:
+                inflight.pop(key, None)
+
+    async def _check_all_impl(
+        self,
+        custom_paths: Optional[Dict[str, str]] = None,
+        *,
+        include_env_probes: bool = False,
+    ) -> Dict[str, Any]:
         wsl_map = await asyncio.to_thread(self._probe_kali_wsl_binaries) if include_env_probes else None
         docker_map = await asyncio.to_thread(self._probe_docker_containers) if include_env_probes else None
         tool_states = self.db.get_tool_states() if self.db else {}
 
-        tools = list(
-            await asyncio.gather(
-                *(
-                    self.check_tool(
-                        entry["name"],
-                        custom_paths,
-                        wsl_map=wsl_map,
-                        docker_map=docker_map,
-                        tool_states=tool_states,
-                    )
-                    for entry in TOOL_REGISTRY
+        sem = asyncio.Semaphore(10)
+
+        async def _bounded_check(tool_name: str) -> Dict[str, Any]:
+            async with sem:
+                return await self.check_tool(
+                    tool_name,
+                    custom_paths,
+                    wsl_map=wsl_map,
+                    docker_map=docker_map,
+                    tool_states=tool_states,
                 )
-            )
+
+        tools = list(
+            await asyncio.gather(*(_bounded_check(entry["name"]) for entry in TOOL_REGISTRY))
         )
         wl = detect_common_wordlist((custom_paths or {}).get("wordlist"))
         wordlists_inventory = list_available_wordlists()
@@ -396,10 +435,13 @@ class ToolManager:
             "wordlists": wordlists_inventory,
             "builtin_modules": [
                 {"name": "scope_engine", "status": "active", "description": "Deterministic IP / CIDR / domain scope & rate governor"},
-                {"name": "network_assessor", "status": "active", "description": "Non-destructive 25+ protocol service posture auditor"},
+                {"name": "network_assessor", "status": "active", "description": "Non-destructive 30+ protocol service posture auditor"},
                 {"name": "web_assessor", "status": "active", "description": "All-port HTTP/HTTPS detector + TLS/headers/CORS/CMS auditor"},
+                {"name": "api_assessor", "status": "active", "description": "OWASP API Top 10, OpenAPI/Postman/WSDL, Kiterunner & dual-token BOLA auditor"},
+                {"name": "js_analyzer", "status": "active", "description": "Static JS/TS/SourceMap endpoint extraction & entropy secret validator"},
+                {"name": "version_intel", "status": "active", "description": "Nmap/Nuclei CVE version intelligence with distro backport awareness & cache"},
                 {"name": "pathplunderer_internal", "status": "active", "description": "Bundled PathPlunderer v4.3 safe directory / subdomain / vhost engine"},
-                {"name": "endpointgalaxy_internal", "status": "active", "description": "Bundled EndpointGalaxy v4.2.0 attack surface engine"},
+                {"name": "endpointgalaxy_internal", "status": "active", "description": "Bundled EndpointGalaxy v4.3.0 attack surface engine"},
                 {"name": "burp_bridge", "status": "active", "description": "Switchable Burp Suite proxy forwarding & REST correlation bridge"},
                 {"name": "severity_engine", "status": "active", "description": "Deterministic CVSS / evidence / confidence severity engine"},
                 {"name": "report_generator", "status": "active", "description": "Built-in HTML, DOCX, and PDF report engine"},

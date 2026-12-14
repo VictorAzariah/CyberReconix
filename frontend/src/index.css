@@ -26,3 +26,101 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #3f3f46;
 }
+
+/* High-contrast Light Mode override (Dark mode remains the #000000 default) */
+html.theme-light body,
+html.theme-light .bg-\[\#000000\] {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+html.theme-light .bg-\[\#050505\] {
+  background-color: #f1f5f9;
+}
+
+html.theme-light .bg-\[\#0A0A0A\],
+html.theme-light .bg-\[\#0a0a0a\] {
+  background-color: #ffffff;
+}
+
+html.theme-light .bg-\[\#101010\],
+html.theme-light .bg-black {
+  background-color: #f1f5f9;
+}
+
+html.theme-light .bg-zinc-900,
+html.theme-light .bg-zinc-950 {
+  background-color: #e2e8f0;
+}
+
+html.theme-light .border-zinc-800,
+html.theme-light .border-zinc-800\/90,
+html.theme-light .border-zinc-800\/80,
+html.theme-light .border-zinc-700 {
+  border-color: #cbd5e1;
+}
+
+html.theme-light .text-zinc-100,
+html.theme-light .text-zinc-200 {
+  color: #0f172a;
+}
+
+html.theme-light .text-zinc-300 {
+  color: #1e293b;
+}
+
+html.theme-light .text-zinc-400 {
+  color: #475569;
+}
+
+html.theme-light .text-zinc-500 {
+  color: #64748b;
+}
+
+html.theme-light .text-cyan-300,
+html.theme-light .text-cyan-400 {
+  color: #0e7490;
+}
+
+html.theme-light .text-emerald-300,
+html.theme-light .text-emerald-400 {
+  color: #047857;
+}
+
+html.theme-light .text-amber-300,
+html.theme-light .text-amber-400 {
+  color: #b45309;
+}
+
+html.theme-light .text-red-300,
+html.theme-light .text-red-400 {
+  color: #b91c1c;
+}
+
+html.theme-light .bg-cyan-950\/25,
+html.theme-light .bg-cyan-950\/40,
+html.theme-light .bg-cyan-950\/60 {
+  background-color: #ecfeff;
+}
+
+html.theme-light .bg-emerald-950\/60 {
+  background-color: #ecfdf5;
+}
+
+html.theme-light .bg-amber-950\/80,
+html.theme-light .bg-amber-950\/40 {
+  background-color: #fffbeb;
+}
+
+html.theme-light .bg-red-950\/90 {
+  background-color: #dc2626;
+  color: #ffffff;
+}
+
+html.theme-light ::-webkit-scrollbar-track {
+  background: #e2e8f0;
+}
+
+html.theme-light ::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+}

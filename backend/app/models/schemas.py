@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 
 SeverityLevel = Literal["critical", "high", "medium", "low", "informational"]
+RiskLevel = Literal["low", "medium", "high"]
 FindingStatus = Literal[
     "new",
     "open",
@@ -102,6 +103,8 @@ class Mode1ScanRequest(BaseModel):
     run_nuclei: bool = True
     run_katana: bool = True
     run_wapiti: bool = False
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
     custom_wordlist: Optional[str] = None
     custom_nmap_flags: List[str] = Field(default_factory=list)
 
@@ -118,6 +121,8 @@ class Mode2ScanRequest(BaseModel):
     run_katana: bool = True
     run_wapiti: bool = False
     repeat_full_port_scan: bool = False
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
     custom_wordlist: Optional[str] = None
 
 
@@ -135,9 +140,50 @@ class Mode3ScanRequest(BaseModel):
     run_auth_posture: bool = True
     run_dns_tls_audit: bool = True
     run_zap_baseline: bool = False
+    run_js_analysis: bool = True
+    run_sqli_check: bool = False
+    sqli_engine: Literal["auto", "sqlmap", "ghauri"] = "auto"
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
     burp_proxy_url: str = ""
     dir_tool_preference: Literal["auto", "builtin", "pathplunderer", "gobuster", "feroxbuster"] = "auto"
     custom_wordlist: Optional[str] = None
+
+
+class ApiAssessmentRequest(BaseModel):
+    project_id: str
+    target_url: str
+    spec_text: str = ""
+    spec_format: Literal["auto", "openapi", "postman", "wsdl"] = "auto"
+    auth_header: str = ""
+    secondary_auth_header: str = ""
+    run_kiterunner: bool = True
+    run_js_discovery: bool = True
+    run_nuclei: bool = True
+    run_sqli_check: bool = False
+    sqli_engine: Literal["auto", "sqlmap", "ghauri"] = "auto"
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
+    custom_wordlist: Optional[str] = None
+
+
+class BloodHoundCollectionRequest(BaseModel):
+    project_id: str
+    domain: str
+    nameserver: str = ""
+    username: str = ""
+    password: str = ""
+    collection_methods: str = "DCOnly"
+    explicit_authorization: bool = False
+
+
+class ScheduleCreateRequest(BaseModel):
+    project_id: str
+    name: str = Field(min_length=2, max_length=120)
+    module: Literal["mode1_ip", "mode3_web", "network_audit", "api_assessment", "redteam", "cloud"] = "mode3_web"
+    interval_minutes: int = Field(default=1440, ge=15, le=43200)
+    risk_level: RiskLevel = "low"
+    config: Dict[str, Any] = Field(default_factory=dict)
 
 
 class OffatScanRequest(BaseModel):
@@ -203,7 +249,9 @@ class NetworkAuditRequest(BaseModel):
     targets: List[str]
     ports: List[int] = Field(default_factory=lambda: [21, 22, 25, 53, 80, 111, 139, 161, 389, 443, 445, 636, 2049, 8080, 8443])
     explicit_snmp_communities: List[str] = Field(default_factory=list)
-    checks: List[str] = Field(default_factory=lambda: ["ssh", "smb", "ldap", "snmp", "ftp", "nfs", "http_methods", "tls", "dns"])
+    checks: List[str] = Field(default_factory=lambda: ["ssh", "smb", "netbios", "ldap", "kerberos", "snmp", "ftp", "ftps", "nfs", "rpc", "rdp", "winrm", "telnet", "vnc", "databases", "oracle", "messaging", "infra_apis", "tls", "dns", "tftp", "vpn", "http_methods"])
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
 
 
 class BruteForceModuleRequest(BaseModel):
@@ -236,6 +284,8 @@ class CloudScanRequest(BaseModel):
     scoped_storage_urls: List[str] = Field(default_factory=list)
     local_trivy_targets: List[str] = Field(default_factory=list)
     trivy_target_type: Literal["fs", "image", "config"] = "fs"
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
 
 
 class RedTeamReconRequest(BaseModel):
@@ -250,6 +300,8 @@ class RedTeamReconRequest(BaseModel):
     approve_active_recon: bool = False
     run_network_audit: bool = False
     run_web_assessment: bool = False
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
 
 
 class AuthPostureRequest(BaseModel):
@@ -284,6 +336,7 @@ class CustomCommandPreviewRequest(BaseModel):
         "nmap", "nuclei", "pathplunderer", "endpointgalaxy", "trivy",
         "gobuster", "feroxbuster", "httpx", "zap", "katana", "wapiti",
         "offat", "ssh_audit", "sslscan", "subfinder", "dnsx", "whatweb",
+        "sqlmap", "ghauri", "kiterunner", "arjun", "bloodhound_python",
     ]
     project_id: Optional[str] = None
     target: str
@@ -292,6 +345,7 @@ class CustomCommandPreviewRequest(BaseModel):
 
 class AIConfigUpdate(BaseModel):
     master_ai_disabled: bool = False
+    local_ai_only: bool = True
     provider: Literal["none", "openrouter", "ollama", "builtin_qwen"] = "none"
     openrouter_api_key: Optional[str] = None
     openrouter_model: str = "openai/gpt-4o-mini"
@@ -313,6 +367,10 @@ class AIAnalyzeRequest(BaseModel):
         "executive_summary",
         "explain_error",
         "owasp_cwe_map",
+        "analyze_http",
+        "analyze_js",
+        "suggest_next_steps",
+        "false_positive_check",
         "chat",
     ]
     project_id: Optional[str] = None

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Container, DownloadCloud, HelpCircle, RefreshCw, RotateCcw, Search, Shield, Terminal, XCircle } from 'lucide-react'
+import { CheckCircle2, Container, DownloadCloud, Eye, EyeOff, HelpCircle, KeyRound, RefreshCw, RotateCcw, Search, Shield, Terminal, XCircle } from 'lucide-react'
 import { api } from '../api/client'
 import type { BurpConfig, DockerStatus, ToolsSummary } from '../types'
 
@@ -24,14 +24,23 @@ export function ToolManagerPage({
   const [loading, setLoading] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [updateMsg, setUpdateMsg] = useState('')
+  const [wpStatus, setWpStatus] = useState<{ configured: boolean; key_preview: string; valid?: boolean; error?: string } | null>(null)
+  const [wpInput, setWpInput] = useState('')
+  const [wpShow, setWpShow] = useState(false)
 
   const load = async (envProbes = true) => {
     setLoading(true)
     try {
-      const [ts, ds, bc] = await Promise.all([api.checkTools(envProbes), api.getDockerStatus(), api.getBurpConfig()])
+      const [ts, ds, bc, wk] = await Promise.all([
+        api.checkTools(envProbes),
+        api.getDockerStatus(),
+        api.getBurpConfig(),
+        api.getWpscanKeyStatus().catch(() => null),
+      ])
       setSummary(ts)
       setDockerStatus(ds)
       setBurpCfg(bc)
+      setWpStatus(wk)
       if (!selectedContainer && ds.containers[0]) {
         setSelectedContainer(ds.containers[0].name)
       }
@@ -62,7 +71,7 @@ export function ToolManagerPage({
         <div>
           <h1 className="text-xl font-semibold text-zinc-100">Tool Manager, Help &amp; Docker Infrastructure</h1>
           <p className="text-xs text-zinc-400">
-            Manage 36 integrated tools, inspect live CLI `--help` documentation, toggle tool participation, and monitor Docker workers.
+            Manage {(summary?.tools || []).length || 41} integrated tools, inspect live CLI `--help` documentation, toggle tool participation, and monitor Docker workers.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -142,8 +151,81 @@ export function ToolManagerPage({
             <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-1.5">
               <h2 className="text-sm font-semibold text-zinc-100">Built-in Core Engines</h2>
               <div className="text-zinc-400">
-                ScopeEngine, 25+ Protocol NetworkAssessor, All-Port WebAssessor, PathPlunderer v4.3, EndpointGalaxy v4.2.0, Deterministic Severity Engine, HTML/DOCX/PDF Reports.
+                ScopeEngine, 30+ Protocol NetworkAssessor, All-Port WebAssessor, ApiAssessor, JS/TS Analyzer, PathPlunderer v4.3, EndpointGalaxy v4.3.0, Deterministic Severity Engine, HTML/DOCX/PDF Reports.
               </div>
+            </div>
+          </div>
+
+          {/* Secure WPScan API Key Vault Card */}
+          <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold text-zinc-100">
+                <KeyRound className="w-4 h-4 text-cyan-400" /> WPScan API Key (SecretVault Protected)
+              </div>
+              <div className="text-[11px]">
+                Status:{' '}
+                {wpStatus?.configured ? (
+                  <span className="text-emerald-300 font-mono">
+                    Configured ({wpStatus.key_preview}){wpStatus.valid === true ? ' • Verified' : wpStatus.valid === false ? ' • Validation Failed' : ''}
+                  </span>
+                ) : (
+                  <span className="text-zinc-500">Not Configured</span>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[220px]">
+                <input
+                  type={wpShow ? 'text' : 'password'}
+                  value={wpInput}
+                  onChange={(e) => setWpInput(e.target.value)}
+                  placeholder="Enter WPScan API Token (stored masked in OS vault, never logged or exported)"
+                  className="w-full p-2 pr-9 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => setWpShow(!wpShow)}
+                  aria-label="Toggle WPScan API key visibility"
+                  className="absolute right-2.5 top-2 text-zinc-400 hover:text-zinc-200"
+                >
+                  {wpShow ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              <button
+                onClick={async () => {
+                  if (!wpInput.trim()) return
+                  const r = await api.setWpscanKey(wpInput.trim())
+                  setWpStatus(r)
+                  setWpInput('')
+                  setUpdateMsg('WPScan API key stored securely in vault.')
+                }}
+                className="px-3 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+              >
+                Save Key
+              </button>
+              <button
+                disabled={!wpStatus?.configured}
+                onClick={async () => {
+                  const r = await api.testWpscanKey()
+                  setWpStatus(r)
+                  setUpdateMsg(r.valid ? 'WPScan API key verified.' : `WPScan validation: ${r.error || 'invalid key'}`)
+                }}
+                className="px-3 py-2 rounded bg-[#101010] border border-zinc-700 text-zinc-200 disabled:opacity-40"
+              >
+                Validate Key
+              </button>
+              {wpStatus?.configured && (
+                <button
+                  onClick={async () => {
+                    const r = await api.deleteWpscanKey()
+                    setWpStatus({ configured: r.configured, key_preview: '' })
+                    setUpdateMsg('WPScan API key cleared from vault.')
+                  }}
+                  className="px-3 py-2 rounded bg-red-950/70 border border-red-800 text-red-200"
+                >
+                  Delete Key
+                </button>
+              )}
             </div>
           </div>
 

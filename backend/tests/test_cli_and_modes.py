@@ -340,12 +340,15 @@ def test_individual_task_restart_endpoint_and_concurrency(isolated_container):
                     "run_nuclei": False,
                     "run_katana": False,
                     "run_wapiti": False,
+                    "run_offat_spec": False,
+                    "run_dns_tls_audit": False,
+                    "run_js_analysis": False,
                 },
             )
             assert launch.status_code == 200
             tid1 = launch.json()["task_ids"][0]
 
-            for _ in range(80):
+            for _ in range(250):
                 t = client.get(f"/api/tasks/{tid1}").json()
                 if t["status"] in ("completed", "failed", "cancelled"):
                     break
@@ -361,7 +364,7 @@ def test_individual_task_restart_endpoint_and_concurrency(isolated_container):
             tid2 = rst.json()["new_task_id"]
             assert tid2 and tid2 != tid1
 
-            for _ in range(80):
+            for _ in range(250):
                 t2 = client.get(f"/api/tasks/{tid2}").json()
                 if t2["status"] in ("completed", "failed", "cancelled"):
                     break

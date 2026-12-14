@@ -56,6 +56,7 @@ class NmapPortRecord:
     product: str = ""
     version: str = ""
     extrainfo: str = ""
+    cpes: List[str] = field(default_factory=list)
     scripts: List[Dict[str, str]] = field(default_factory=list)
 
 
@@ -109,8 +110,10 @@ def validate_nmap_args(args: List[str]) -> List[str]:
     for idx, tok in enumerate(args):
         low = tok.lower()
         # Allow the explicit negation clause we generate in build_service_enum_command
-        if idx > 0 and args[idx - 1] == "--script" and "not (brute or exploit or dos or intrusive)" in low:
-            continue
+        if idx > 0 and args[idx - 1] == "--script" and "not (" in low:
+            before_not = low.split("not (", 1)[0]
+            if not any(bad in before_not for bad in FORBIDDEN_NMAP_TOKENS):
+                continue
         for bad in FORBIDDEN_NMAP_TOKENS:
             if bad in low:
                 raise UnsafeArgumentError(f"Disallowed Nmap token detected: {bad}")
@@ -122,19 +125,24 @@ def build_tcp_profile_command(
     targets: List[str],
     *,
     profile: str = "default_ports",
-    rate_pps: float = 10.0,
+    rate_pps: Optional[float] = None,
     max_retries: int = 2,
     use_syn: Optional[bool] = None,
     extra_safe_args: Optional[List[str]] = None,
+    risk_level: str = "low",
 ) -> List[str]:
     """
     Build conservative Nmap TCP enumeration command:
     - Profile A ('default_ports'): --top-ports 1000
     - Profile B ('all_ports'): -p-
     """
+    from app.core.risk_profiles import get_risk_profile
+
+    prof = get_risk_profile(risk_level)
     syn_ok = has_raw_socket_privileges() if use_syn is None else use_syn
     scan_flag = "-sS" if syn_ok else "-sT"
-    safe_rate = max(1, min(int(round(rate_pps)), 100))
+    eff_rate = prof.nmap_rate_pps if rate_pps is None else rate_pps
+    safe_rate = max(1, min(int(round(eff_rate)), 100))
     safe_retries = max(0, min(int(max_retries), 3))
     port_arg = "-p-" if profile == "all_ports" else "--top-ports"
 
@@ -145,7 +153,7 @@ def build_tcp_profile_command(
         scan_flag,
         "-Pn",
         "-n",
-        "-T2",
+        prof.nmap_timing,
         "--max-rate",
         str(safe_rate),
         "--max-retries",
@@ -225,20 +233,25 @@ def build_service_enum_command(
     target: str,
     ports: List[int],
     *,
-    rate_pps: float = 10.0,
+    rate_pps: Optional[float] = None,
     scripts: Optional[List[str]] = None,
+    risk_level: str = "low",
 ) -> List[str]:
+    from app.core.risk_profiles import get_risk_profile
+
+    prof = get_risk_profile(risk_level)
     clean_ports = ",".join(str(int(p)) for p in sorted(set(ports)) if 1 <= int(p) <= 65535)
     if not clean_ports:
         raise ValueError("At least one valid port is required for service enumeration.")
-    safe_rate = max(1, min(int(round(rate_pps)), 25))
+    effective_rate = rate_pps if rate_pps is not None else prof.nmap_rate_pps
+    safe_rate = max(1, min(int(round(effective_rate)), 60))
     if scripts:
         for sc in scripts:
             if sc not in REVIEWED_SAFE_NSE_SCRIPTS:
                 raise UnsafeArgumentError(f"NSE script '{sc}' is not in CyberReconix reviewed allowlist.")
         script_expr = ",".join(scripts)
     else:
-        script_expr = "default and not (brute or exploit or dos or intrusive)"
+        script_expr = prof.nmap_service_scripts
 
     return validate_nmap_args([
         nmap_bin,
@@ -250,7 +263,7 @@ def build_service_enum_command(
         clean_ports,
         "-Pn",
         "-n",
-        "-T2",
+        prof.nmap_timing,
         "--max-rate",
         str(safe_rate),
         "--max-retries",
@@ -288,6 +301,7 @@ def parse_nmap_xml(xml_text: str) -> List[NmapHostResult]:
                 product = svc_el.attrib.get("product", "") if svc_el is not None else ""
                 version = svc_el.attrib.get("version", "") if svc_el is not None else ""
                 extrainfo = svc_el.attrib.get("extrainfo", "") if svc_el is not None else ""
+                cpes = [c.text.strip() for c in (svc_el.findall("cpe") if svc_el is not None else []) if c.text and c.text.strip()]
                 scripts = [
                     {"id": sc.attrib.get("id", ""), "output": sc.attrib.get("output", "")}
                     for sc in port_el.findall("script")
@@ -302,6 +316,7 @@ def parse_nmap_xml(xml_text: str) -> List[NmapHostResult]:
                         product=product,
                         version=version,
                         extrainfo=extrainfo,
+                        cpes=cpes,
                         scripts=scripts,
                     )
                 )

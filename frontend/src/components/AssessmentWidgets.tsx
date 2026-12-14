@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { CheckSquare, HelpCircle, Terminal } from 'lucide-react'
+import { AlertTriangle, CheckSquare, HelpCircle, ShieldAlert, Terminal } from 'lucide-react'
 import { api } from '../api/client'
-import type { ChecklistItem, Project, ScanProfile } from '../types'
+import type { ChecklistItem, Project, RiskLevel, RiskPlanSummary, ScanProfile } from '../types'
 
 export function ProjectProfileToolbar({
   selectedProjectId,
@@ -153,6 +153,92 @@ export function PreScanChecklistPanel({
   )
 }
 
+export function RiskSelectorPanel({
+  module,
+  riskLevel,
+  onChangeRisk,
+  approveHighRisk,
+  onChangeApproveHighRisk,
+}: {
+  module: string
+  riskLevel: RiskLevel
+  onChangeRisk: (r: RiskLevel) => void
+  approveHighRisk: boolean
+  onChangeApproveHighRisk: (v: boolean) => void
+}) {
+  const [plan, setPlan] = useState<RiskPlanSummary | null>(null)
+
+  useEffect(() => {
+    api.getRiskPlan(module, riskLevel).then(setPlan).catch(() => {})
+  }, [module, riskLevel])
+
+  const btns: Array<{ id: RiskLevel; label: string; tone: string }> = [
+    { id: 'low', label: 'LOW (Conservative)', tone: 'border-emerald-600/60 bg-emerald-950/35 text-emerald-300' },
+    { id: 'medium', label: 'MEDIUM (Comprehensive)', tone: 'border-cyan-600/60 bg-cyan-950/40 text-cyan-300' },
+    { id: 'high', label: 'HIGH (Intensive)', tone: 'border-amber-600/70 bg-amber-950/40 text-amber-300' },
+  ]
+
+  return (
+    <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
+          <ShieldAlert className="w-4 h-4 text-cyan-400" /> Risk-Based Scan Profile ({module.toUpperCase()})
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {btns.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => {
+                onChangeRisk(b.id)
+                if (b.id !== 'high') onChangeApproveHighRisk(false)
+              }}
+              className={`px-3 py-1 rounded border text-[11px] font-semibold transition ${
+                riskLevel === b.id ? b.tone : 'bg-[#101010] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {b.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {plan && (
+        <div className="space-y-1.5 text-[11px] text-zinc-300">
+          <div>{plan.description}</div>
+          <div className="flex flex-wrap gap-3 text-zinc-400">
+            <span><strong>Impact:</strong> {plan.operational_impact}</span>
+            <span><strong>Nmap:</strong> {plan.nmap_timing} @ {plan.nmap_rate_pps} pps</span>
+            <span><strong>Nuclei:</strong> {plan.nuclei_mode} ({plan.nuclei_rate_limit} req/s, excluded: {plan.nuclei_exclude_tags.join(', ')})</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {plan.tools_activated.map((t) => (
+              <span key={t} className="px-2 py-0.5 rounded bg-[#101010] border border-zinc-800 text-[10px] font-mono text-cyan-300">
+                {t}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {riskLevel === 'high' && (
+        <label className="flex items-start gap-2 p-2.5 rounded border border-amber-700/70 bg-amber-950/35 text-amber-200 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={approveHighRisk}
+            onChange={(e) => onChangeApproveHighRisk(e.target.checked)}
+            className="mt-0.5 accent-amber-500"
+          />
+          <span className="inline-flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+            <span>
+              <strong>Explicit High-Risk Confirmation Required:</strong> Authorizes intensive non-DoS Nmap vuln/discovery NSE scripts, full non-DoS Nuclei coverage, Kiterunner discovery, and non-destructive SQLi validation against scoped assets.
+            </span>
+          </span>
+        </label>
+      )}
+    </div>
+  )
+}
+
 export function CommandPreviewPanel({
   selectedProjectId,
   defaultTool = 'nmap',
@@ -189,6 +275,11 @@ export function CommandPreviewPanel({
           <option value="offat">OWASP OFFAT</option>
           <option value="httpx">httpx</option>
           <option value="whatweb">WhatWeb</option>
+          <option value="sqlmap">SQLMap (Non-Destructive)</option>
+          <option value="ghauri">Ghauri (SQLi Engine)</option>
+          <option value="kiterunner">Kiterunner (API Routes)</option>
+          <option value="arjun">Arjun (Parameters)</option>
+          <option value="bloodhound_python">BloodHound Python</option>
           <option value="ssh_audit">ssh-audit</option>
           <option value="sslscan">sslscan</option>
           <option value="dnsx">dnsx</option>

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from app.adapters.base import ExecutionResult, UnsafeArgumentError, probe_version, run_managed_subprocess
 from app.config import EXCLUDED_NUCLEI_TAGS, SAFE_NUCLEI_TAGS, find_executable
+from app.core.risk_profiles import ALWAYS_FORBIDDEN_NUCLEI_TAGS, get_risk_profile
 from app.core.task_engine import TaskContext
 
 FORBIDDEN_NUCLEI_TAGS = {"dos", "fuzz", "intrusive", "exploit", "bruteforce", "brute-force", "sqli", "rce", "xss"}
@@ -66,33 +67,32 @@ def build_safe_nuclei_command(
     nuclei_bin: str,
     target_url: str,
     *,
-    rate_limit_rps: float = 1.0,
-    concurrency: int = 2,
+    rate_limit_rps: Optional[float] = None,
+    concurrency: Optional[int] = None,
     tags: Optional[List[str]] = None,
+    risk_level: str = "low",
+    extra_args: Optional[List[str]] = None,
 ) -> List[str]:
     """
-    Build a strictly allowlisted Nuclei invocation:
-    - Only safe misconfig/exposure/ssl/tls/tech tags
-    - Explicit exclusion of dos, fuzz, intrusive, exploit, bruteforce
-    - Conservative rate limit (~1 req/s default) and low concurrency
-    - Disables automatic template/engine network update checks (-duc)
+    Construct risk-aware Nuclei invocation:
+    - LOW: safe tags only (`misconfig,exposure,ssl,tls,tech`), conservative 1 req/s
+    - MEDIUM: full standard target scan (`nuclei -u <target>`) excluding `dos,exploit,bruteforce,fuzz`
+    - HIGH: intensive non-DoS coverage excluding `dos,exploit,bruteforce`
     """
-    chosen_tags = [t.strip().lower() for t in (tags or SAFE_NUCLEI_TAGS) if t.strip()]
+    prof = get_risk_profile(risk_level)
+    chosen_tags = [t.strip().lower() for t in (tags if tags is not None else prof.nuclei_tags) if t.strip()]
     for t in chosen_tags:
-        if t in FORBIDDEN_NUCLEI_TAGS:
+        if t in ALWAYS_FORBIDDEN_NUCLEI_TAGS or (prof.level == "low" and t in FORBIDDEN_NUCLEI_TAGS):
             raise UnsafeArgumentError(f"Disallowed Nuclei tag requested: {t}")
 
-    safe_rps = max(1, min(int(round(rate_limit_rps)), 10))
-    safe_conc = max(1, min(int(concurrency), 5))
+    safe_rps = max(1, min(int(round(rate_limit_rps if rate_limit_rps is not None else prof.nuclei_rate_limit)), 15))
+    safe_conc = max(1, min(int(concurrency if concurrency is not None else prof.nuclei_concurrency), 8))
 
-    return [
-        nuclei_bin,
-        "-u",
-        target_url,
-        "-tags",
-        ",".join(chosen_tags),
-        "-etags",
-        ",".join(EXCLUDED_NUCLEI_TAGS),
+    cmd = [nuclei_bin, "-u", target_url]
+    if chosen_tags:
+        cmd.extend(["-tags", ",".join(chosen_tags)])
+    cmd.extend(["-etags", ",".join(prof.nuclei_exclude_tags)])
+    cmd.extend([
         "-rl",
         str(safe_rps),
         "-c",
@@ -105,7 +105,15 @@ def build_safe_nuclei_command(
         "-jsonl",
         "-silent",
         "-nc",
-    ]
+    ])
+    for tok in extra_args or []:
+        t = tok.strip()
+        if not t:
+            continue
+        if any(c in t for c in (";", "&", "|", "`", "$", "\n", "\r")):
+            raise UnsafeArgumentError(f"Disallowed shell character in Nuclei arg: {t}")
+        cmd.append(t)
+    return cmd
 
 
 def parse_nuclei_jsonl(raw_output: str) -> List[NucleiFindingRecord]:
@@ -161,7 +169,8 @@ class NucleiAdapter:
         ctx: Optional[TaskContext],
         target_url: str,
         *,
-        rate_limit_rps: float = 1.0,
+        rate_limit_rps: Optional[float] = None,
+        risk_level: str = "low",
         timeout_sec: float = 300.0,
     ) -> tuple[ExecutionResult, List[NucleiFindingRecord]]:
         if not self.binary:
@@ -184,7 +193,7 @@ class NucleiAdapter:
                 ),
                 [],
             )
-        args = build_safe_nuclei_command(self.binary, target_url, rate_limit_rps=rate_limit_rps)
+        args = build_safe_nuclei_command(self.binary, target_url, rate_limit_rps=rate_limit_rps, risk_level=risk_level)
         with tempfile.TemporaryDirectory(prefix="cyberreconix_nuclei_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
         return res, parse_nuclei_jsonl(res.stdout)

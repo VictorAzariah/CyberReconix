@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Cloud, HelpCircle, Play } from 'lucide-react'
 import { api } from '../api/client'
-import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
+import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
+import type { RiskLevel } from '../types'
 
 export function CloudAssessmentPage({
   selectedProjectId,
@@ -19,6 +20,8 @@ export function CloudAssessmentPage({
   const [cloudStorageUrls, setCloudStorageUrls] = useState('')
   const [trivyTargets, setTrivyTargets] = useState('')
   const [trivyType, setTrivyType] = useState<'fs' | 'image' | 'config'>('fs')
+  const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
+  const [approveHighRisk, setApproveHighRisk] = useState(false)
   const [err, setErr] = useState('')
 
   return (
@@ -39,6 +42,14 @@ export function CloudAssessmentPage({
       </div>
 
       <PreScanChecklistPanel show={showChecklist} filterIds={['trivy_scan']} onOpenHelp={onOpenHelp} />
+
+      <RiskSelectorPanel
+        module="cloud"
+        riskLevel={riskLevel}
+        onChangeRisk={setRiskLevel}
+        approveHighRisk={approveHighRisk}
+        onChangeApproveHighRisk={setApproveHighRisk}
+      />
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
 
@@ -105,13 +116,16 @@ export function CloudAssessmentPage({
                 scoped_storage_urls: cloudStorageUrls.split(/[\s,]+/).filter(Boolean),
                 local_trivy_targets: trivyTargets.split(',').map((s) => s.trim()).filter(Boolean),
                 trivy_target_type: trivyType,
+                risk_level: riskLevel,
+                approve_high_risk_intrusive: approveHighRisk,
               })
               onLaunched()
             } catch (e) {
               setErr((e as Error).message)
             }
           }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-fuchsia-600 hover:bg-fuchsia-500 font-semibold text-white"
+          disabled={riskLevel === 'high' && !approveHighRisk}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-50 font-semibold text-white"
         >
           <Play className="w-3.5 h-3.5" /> Start Cloud &amp; Trivy Assessment
         </button>

@@ -11,8 +11,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from app.core.risk_profiles import RISK_PROFILES, summarize_risk_plan
 from app.models.schemas import (
+    ApiAssessmentRequest,
     AuthPostureRequest,
+    BloodHoundCollectionRequest,
     BruteForceModuleRequest,
     CloudScanRequest,
     IPValidationRequest,
@@ -152,8 +155,8 @@ async def api_prescan_checklist(request: Request) -> Dict[str, Any]:
             "name": "EndpointGalaxy Passive Reconnaissance",
             "purpose": "Gather passive CT, DNS, and historical endpoint intelligence.",
             "available": by_name["endpoint_galaxy"]["installed"],
-            "installed_version": by_name["endpoint_galaxy"]["version"] or "4.2.0",
-            "latest_known_version": "4.2.0",
+            "installed_version": by_name["endpoint_galaxy"]["version"] or "4.3.0",
+            "latest_known_version": "4.3.0",
             "expected_impact": "None (Passive)",
             "execution_mode": "Passive",
             "default_enabled": True,
@@ -360,6 +363,59 @@ async def api_launch_katana(payload: KatanaCrawlRequest, request: Request) -> Di
         return request.app.state.container.orchestrator.launch_katana_crawl(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/risk-profiles")
+async def api_list_risk_profiles() -> Dict[str, Any]:
+    return {"profiles": {k: v.to_dict() for k, v in RISK_PROFILES.items()}}
+
+
+@router.get("/risk-profiles/{module}")
+async def api_get_risk_module_plan(module: str, risk_level: str = "low") -> Dict[str, Any]:
+    return summarize_risk_plan(module, risk_level)
+
+
+@router.post("/scans/api-assessment")
+async def api_launch_api_assessment(payload: ApiAssessmentRequest, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.orchestrator.launch_api_assessment(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/projects/{project_id}/api-assessments")
+async def api_list_project_api_assessments(project_id: str, request: Request) -> List[Dict[str, Any]]:
+    return request.app.state.container.db.list_api_assessments(project_id)
+
+
+@router.post("/scans/bloodhound")
+async def api_launch_bloodhound(payload: BloodHoundCollectionRequest, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.orchestrator.launch_bloodhound_collection(payload)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/tools/bloodhound/status")
+async def api_bloodhound_status(request: Request) -> Dict[str, Any]:
+    return await request.app.state.container.orchestrator.bloodhound.status()
+
+
+@router.get("/tools/sqli/versions")
+async def api_sqli_versions(request: Request) -> Dict[str, Any]:
+    return await request.app.state.container.orchestrator.sqli.get_versions()
+
+
+@router.post("/intel/cve-lookup")
+async def api_cve_version_lookup(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    return await c.orchestrator.version_intel.lookup_software(
+        product=str(payload.get("product") or ""),
+        version=str(payload.get("version") or ""),
+        extrainfo=str(payload.get("extrainfo") or ""),
+        cpe=str(payload.get("cpe") or ""),
+        allow_network=bool(payload.get("allow_network", False)),
+    )
 
 
 @router.get("/projects/{project_id}/ports")

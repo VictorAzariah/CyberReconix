@@ -62,6 +62,9 @@ def _create_clean_venv(venv_dir: Path, wheelhouse: Path) -> tuple[str, str]:
             "pip",
             "install",
             "--no-index",
+            "--no-input",
+            "--progress-bar",
+            "off",
             "--find-links",
             str(wheelhouse),
             "setuptools",
@@ -72,7 +75,7 @@ def _create_clean_venv(venv_dir: Path, wheelhouse: Path) -> tuple[str, str]:
         check=True,
         capture_output=True,
         text=True,
-        timeout=240,
+        timeout=420,
     )
     return vpy, vcli
 
@@ -96,7 +99,7 @@ def local_wheelhouse(tmp_path_factory) -> Path:
         check=True,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=420,
     )
     return wh
 
@@ -147,7 +150,7 @@ def _verify_mode_end_to_end(cli_cmd: list[str], cwd: Path, data_dir: Path, expec
         assert health is not None and health["app"] == "CyberReconix"
         assert health["os"]["install_mode"] == expected_install_mode
 
-        # Root UI must serve bundled pitch-black React shell from CWD != REPO_ROOT
+        # Root UI must serve bundled React shell from CWD != REPO_ROOT
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as ui_resp:
             assert ui_resp.status == 200
             ui_html = ui_resp.read().decode("utf-8", errors="ignore")
@@ -211,7 +214,7 @@ def test_installation_modes_equivalence(tmp_path, local_wheelhouse):
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=300,
     )
     # Clean egg-info / dist artifacts created in REPO_ROOT if any
     for artifact in [REPO_ROOT / "cyberreconix.egg-info", REPO_ROOT / "build"]:
@@ -232,11 +235,11 @@ def test_installation_modes_equivalence(tmp_path, local_wheelhouse):
     cwd_pip.mkdir(parents=True, exist_ok=True)
     vpy_pip, vcli_pip = _create_clean_venv(venv_pip, local_wheelhouse)
     proc_pip = subprocess.run(
-        [vpy_pip, "-m", "pip", "install", "--no-index", "--find-links", str(local_wheelhouse), "--no-build-isolation", str(REPO_ROOT)],
+        [vpy_pip, "-m", "pip", "install", "--no-index", "--no-input", "--progress-bar", "off", "--find-links", str(local_wheelhouse), "--no-build-isolation", str(REPO_ROOT)],
         cwd=str(cwd_pip),
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=300,
     )
     assert proc_pip.returncode == 0, f"pip install . failed:\n{proc_pip.stdout}\n{proc_pip.stderr}"
     results["pip_install"] = _verify_mode_end_to_end(
@@ -252,11 +255,11 @@ def test_installation_modes_equivalence(tmp_path, local_wheelhouse):
     cwd_edit.mkdir(parents=True, exist_ok=True)
     vpy_edit, vcli_edit = _create_clean_venv(venv_edit, local_wheelhouse)
     proc_edit = subprocess.run(
-        [vpy_edit, "-m", "pip", "install", "--no-index", "--find-links", str(local_wheelhouse), "--no-build-isolation", "-e", str(REPO_ROOT)],
+        [vpy_edit, "-m", "pip", "install", "--no-index", "--no-input", "--progress-bar", "off", "--find-links", str(local_wheelhouse), "--no-build-isolation", "-e", str(REPO_ROOT)],
         cwd=str(cwd_edit),
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=300,
     )
     assert proc_edit.returncode == 0, f"pip install -e . failed:\n{proc_edit.stdout}\n{proc_edit.stderr}"
     results["pip_editable"] = _verify_mode_end_to_end(

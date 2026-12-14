@@ -57,3 +57,41 @@ async def api_sync_burp_issues(payload: BurpSyncRequest, request: Request) -> Di
 @router.get("/logs")
 async def api_burp_logs(request: Request, limit: int = 50) -> List[Dict[str, Any]]:
     return request.app.state.container.burp.get_logs(limit=limit)
+
+
+@router.get("/capabilities")
+async def api_burp_capabilities(request: Request) -> Dict[str, Any]:
+    return request.app.state.container.burp.get_capabilities()
+
+
+@router.get("/history")
+async def api_burp_history(request: Request, project_id: str = "", limit: int = 50) -> List[Dict[str, Any]]:
+    return request.app.state.container.burp.get_http_history(project_id=project_id, limit=limit)
+
+
+@router.post("/scans")
+async def api_start_burp_scan(request: Request, payload: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        return await request.app.state.container.burp.start_rest_scan(
+            project_id=str(payload.get("project_id") or ""),
+            urls=list(payload.get("urls") or []),
+            scan_mode=str(payload.get("scan_mode") or "Crawl and Audit - Lightweight"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/scans/{scan_task_id}")
+async def api_burp_scan_status(scan_task_id: str, request: Request) -> Dict[str, Any]:
+    try:
+        return await request.app.state.container.burp.get_rest_scan_status(scan_task_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/scans/{scan_task_id}/stop")
+async def api_stop_burp_scan(scan_task_id: str, request: Request) -> Dict[str, Any]:
+    try:
+        return await request.app.state.container.burp.stop_rest_scan(scan_task_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

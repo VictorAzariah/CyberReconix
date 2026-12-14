@@ -114,6 +114,8 @@ class TaskEngine:
         parent_task_id: Optional[str] = None,
         scan_config: Optional[Dict[str, Any]] = None,
         phase: str = "queued",
+        risk_level: str = "low",
+        module: str = "",
     ) -> str:
         task_id = f"task-{uuid.uuid4().hex[:12]}"
         now = utcnow_iso()
@@ -123,9 +125,10 @@ class TaskEngine:
                 """
                 INSERT INTO tasks (
                     id, project_id, parent_task_id, mode, phase, target, tool, operation,
-                    status, progress, progress_indeterminate, scan_config_json, log_file_path, created_at
+                    status, progress, progress_indeterminate, scan_config_json, log_file_path,
+                    risk_level, module, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?, ?, ?)
                 """,
                 (
                     task_id,
@@ -139,10 +142,12 @@ class TaskEngine:
                     status,
                     json.dumps(scan_config or {}),
                     log_path,
+                    risk_level or "low",
+                    module or mode,
                     now,
                 ),
             )
-        self._emit({"type": "task_created", "task_id": task_id, "project_id": project_id, "status": status})
+        self._emit({"type": "task_created", "task_id": task_id, "project_id": project_id, "status": status, "risk_level": risk_level, "module": module or mode})
         return task_id
 
     def submit_task(
@@ -156,6 +161,8 @@ class TaskEngine:
         runner: TaskRunnerFn,
         parent_task_id: Optional[str] = None,
         scan_config: Optional[Dict[str, Any]] = None,
+        risk_level: str = "low",
+        module: str = "",
     ) -> str:
         self.emergency_stopped = False
         task_id = self.create_task_record(
@@ -167,11 +174,19 @@ class TaskEngine:
             status="queued",
             parent_task_id=parent_task_id,
             scan_config=scan_config,
+            risk_level=risk_level,
+            module=module or mode,
         )
         ctx = TaskContext(task_id=task_id, project_id=project_id, target=target, engine=self)
         self._contexts[task_id] = ctx
 
+        async def _telemetry_sampler() -> None:
+            while task_id in self._contexts:
+                self._sample_task_telemetry(task_id)
+                await asyncio.sleep(1.5)
+
         async def _run_wrapper() -> None:
+            sampler_task: Optional[asyncio.Task[Any]] = None
             try:
                 async with self._semaphore:
                     await self._wait_for_resource_headroom(ctx)
@@ -182,13 +197,17 @@ class TaskEngine:
                         phase="validating_scope",
                         started_at=utcnow_iso(),
                     )
-                    ctx.log(f"Starting {operation} on target={target} using {tool}")
+                    sampler_task = asyncio.create_task(_telemetry_sampler())
+                    ctx.log(f"Starting {operation} on target={target} using {tool} (risk={risk_level})")
                     result = await runner(ctx)
                     self.update_task_fields(
                         task_id,
                         status="completed",
                         phase="completed",
                         exit_code=0,
+                        pid=None,
+                        memory_mb=0.0,
+                        cpu_percent=0.0,
                         results_json=json.dumps(result or {}),
                         finished_at=utcnow_iso(),
                     )
@@ -200,6 +219,9 @@ class TaskEngine:
                     status="cancelled",
                     phase="cancelled",
                     exit_code=-1,
+                    pid=None,
+                    memory_mb=0.0,
+                    cpu_percent=0.0,
                     finished_at=utcnow_iso(),
                     error_message="Task cancelled by user or emergency stop.",
                 )
@@ -212,11 +234,16 @@ class TaskEngine:
                     status="failed",
                     phase="failed",
                     exit_code=1,
+                    pid=None,
+                    memory_mb=0.0,
+                    cpu_percent=0.0,
                     error_message=err_text,
                     finished_at=utcnow_iso(),
                 )
                 self.append_log(task_id, f"Task failed: {err_text}", level="ERROR")
             finally:
+                if sampler_task and not sampler_task.done():
+                    sampler_task.cancel()
                 self._contexts.pop(task_id, None)
                 self._asyncio_tasks.pop(task_id, None)
                 self._processes.pop(task_id, None)
@@ -254,6 +281,11 @@ class TaskEngine:
             "error_message",
             "started_at",
             "finished_at",
+            "pid",
+            "memory_mb",
+            "cpu_percent",
+            "risk_level",
+            "module",
         }
         updates = {k: v for k, v in fields.items() if k in allowed_cols}
         if not updates:
@@ -295,11 +327,52 @@ class TaskEngine:
 
     def register_process(self, task_id: str, proc: asyncio.subprocess.Process) -> None:
         self._processes.setdefault(task_id, []).append(proc)
+        if getattr(proc, "pid", None):
+            self.update_task_fields(task_id, pid=int(proc.pid))
+            self._sample_task_telemetry(task_id)
 
     def unregister_process(self, task_id: str, proc: asyncio.subprocess.Process) -> None:
         procs = self._processes.get(task_id, [])
         if proc in procs:
             procs.remove(proc)
+        if not procs:
+            self.update_task_fields(task_id, pid=None, memory_mb=0.0, cpu_percent=0.0)
+
+    def _sample_task_telemetry(self, task_id: str) -> None:
+        procs = list(self._processes.get(task_id, []))
+        total_rss = 0.0
+        total_cpu = 0.0
+        lead_pid: Optional[int] = None
+        for p in procs:
+            if p.returncode is not None or not getattr(p, "pid", None):
+                continue
+            if lead_pid is None:
+                lead_pid = int(p.pid)
+            try:
+                ps = psutil.Process(p.pid)
+                total_rss += ps.memory_info().rss / (1024 * 1024)
+                total_cpu += ps.cpu_percent(interval=None)
+                for ch in ps.children(recursive=True):
+                    try:
+                        total_rss += ch.memory_info().rss / (1024 * 1024)
+                        total_cpu += ch.cpu_percent(interval=None)
+                    except psutil.Error:
+                        pass
+            except psutil.Error:
+                pass
+        if lead_pid is None:
+            try:
+                cur = psutil.Process()
+                total_rss = cur.memory_info().rss / (1024 * 1024)
+                total_cpu = cur.cpu_percent(interval=None)
+            except psutil.Error:
+                pass
+        self.update_task_fields(
+            task_id,
+            pid=lead_pid,
+            memory_mb=round(total_rss, 2),
+            cpu_percent=round(total_cpu, 2),
+        )
 
     async def _terminate_task_processes(self, task_id: str) -> None:
         procs = list(self._processes.get(task_id, []))

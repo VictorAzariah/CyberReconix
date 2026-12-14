@@ -33,8 +33,10 @@ from .core.validators import (
 from .exceptions import ConfigError, DependencyError
 from .modes.cloud import CloudScanner
 from .modes.dir.scanner import PathPlunderer
+from .modes.fuzz import FuzzScanner
 from .modes.subdomain import HAS_DNSPY, SubdomainScanner
 from .modes.vhost import VhostScanner
+from .modes.xmlrpc import XmlRpcScanner
 from .output import Fore, PPHelpFormatter, Style, divider, mode_header, pretty_banner, tqdm
 from .version import VERSION, _do_self_update
 
@@ -303,6 +305,71 @@ def _build_vhost_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _build_fuzz_parser() -> argparse.ArgumentParser:
+    desc = mode_header("fuzz", Fore.YELLOW, "URL / body / header fuzzer — replaces the FUZZ keyword with wordlist entries")
+    usage = (
+        f"  {Fore.YELLOW}Usage:{Style.RESET_ALL}  PathPlunderer.py -m fuzz -u 'https://target.com/FUZZ' -w payloads.txt\n"
+        f"  {Style.DIM}e.g.    PathPlunderer.py -m fuzz -u 'https://target.com/api/FUZZ' -w apis.txt -b 404,400{Style.RESET_ALL}\n"
+    )
+    p = argparse.ArgumentParser(
+        prog="PathPlunderer.py -m fuzz",
+        description=desc + usage,
+        formatter_class=PPHelpFormatter,
+        add_help=False,
+    )
+
+    g = p.add_argument_group("Target")
+    g.add_argument("-u", "--url", metavar="URL", dest="url", help="URL template (or target URL when fuzzing body/headers)  (required)")
+    g.add_argument("--url-file", metavar="FILE", dest="url_file", help="File of URL templates, one per line")
+
+    g = p.add_argument_group("Wordlist")
+    g.add_argument("-w", "--wordlist", metavar="FILE", dest="wordfile", help="Wordlist path  (required)")
+    g.add_argument("--wo", "--wordlist-offset", metavar="N", dest="wordlist_offset", type=int, default=0, help="Skip first N words")
+    g.add_argument("-p", "--pattern", metavar="FILE", dest="pattern_file", help="Pattern substitution file")
+
+    g = p.add_argument_group("Fuzz Options")
+    g.add_argument("-B", "--body", metavar="BODY", dest="body", help="Raw POST body containing FUZZ  e.g. 'user=admin&pass=FUZZ'")
+    g.add_argument("--data-urlencoded", metavar="DATA", dest="data_urlencoded", default="", help="URL-encoded body with FUZZ  (auto-sets Content-Type)")
+    g.add_argument("--data-json", metavar="JSON", dest="data_json", default="", help="JSON body with FUZZ  (auto-sets Content-Type: application/json)")
+    g.add_argument("-b", "--exclude-statuscodes", metavar="CODES", dest="exclude_status", help="Drop responses with these codes  e.g. 404,400-410")
+    g.add_argument("--xl", "--exclude-length", metavar="N", dest="exclude_length", nargs="*", help="Drop responses with these byte lengths")
+
+    g = p.add_argument_group("Request")
+    g.add_argument("-m2", "--method", metavar="M", dest="method", default="GET", help="HTTP method  (default: GET)")
+    g.add_argument("-H", "--headers", metavar="H:V,...", dest="headers", default="", help="Custom headers (supports FUZZ)")
+    g.add_argument("--nch", action="store_true", dest="no_canonicalize_headers", default=False, help="Preserve header casing")
+    g.add_argument("-c", "--cookies", metavar="K=V,...", dest="cookies", default="", help="Cookies (supports FUZZ)")
+    g.add_argument("-U", "--username", metavar="USER", dest="user", help="HTTP Basic Auth username")
+    g.add_argument("-P", "--password", metavar="PASS", dest="password", help="HTTP Basic Auth password")
+    g.add_argument("-r", "--follow-redirect", action="store_true", dest="follow_redirect", default=False, help="Follow redirects")
+    g.add_argument("-a", "--useragent", metavar="UA", dest="user_agent", help="Custom User-Agent")
+    g.add_argument("--rua", action="store_true", dest="random_agent", default=False, help="Random User-Agent")
+
+    g = p.add_argument_group("TLS & Proxy")
+    g.add_argument("-k", "--insecure", action="store_true", dest="insecure", default=False, help="Skip TLS verification")
+    g.add_argument("--proxy", metavar="URL", dest="proxy_url", default="", help="Proxy URL")
+    g.add_argument("--ccp", metavar="PEM", dest="client_cert", help="mTLS client certificate (PEM file)")
+    g.add_argument("--ccpk", metavar="PEM", dest="client_key", help="mTLS client private key (PEM file)")
+
+    g = p.add_argument_group("Performance")
+    g.add_argument("-t", "--threads", metavar="N", dest="threads", type=int, default=10, help="Concurrent threads  (default: 10)")
+    g.add_argument("--timeout", "--to", metavar="SEC", dest="timeout", type=int, default=DEFAULT_TIMEOUT, help=f"HTTP timeout  (default: {DEFAULT_TIMEOUT}s)")
+    g.add_argument("-d", "--delay", metavar="SEC", dest="delay", type=float, default=0.0, help="Per-thread delay")
+    g.add_argument("--retry", action="store_true", dest="retry", default=False, help="Retry on timeout")
+    g.add_argument("--ra", "--retry-attempts", metavar="N", dest="retry_attempts", type=int, default=3, help="Retry count  (default: 3)")
+
+    g = p.add_argument_group("Output")
+    g.add_argument("-o", "--output", metavar="FILE", dest="output", help="Write results to file")
+    g.add_argument("-q", "--quiet", action="store_true", dest="quiet", default=False, help="Suppress banner")
+    g.add_argument("--np", "--no-progress", action="store_true", dest="no_progress", default=False, help="Hide progress bar")
+    g.add_argument("--ne", "--no-error", action="store_true", dest="no_error", default=False, help="Suppress errors")
+    g.add_argument("--nc", "--no-color", action="store_true", dest="no_color", default=False, help="Disable color")
+    g.add_argument("--debug", action="store_true", dest="debug", default=False, help="Debug output")
+    g.add_argument("-h", "--help", action="help", help="Show this help and exit")
+
+    return p
+
+
 def _build_cloud_parser() -> argparse.ArgumentParser:
     desc = mode_header("cloud", Fore.GREEN, "Multi-cloud bucket enumeration — AWS S3, GCP Storage, Azure Blob  (cloud_enum methodology)")
     usage = (
@@ -352,11 +419,57 @@ def _build_cloud_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _build_xmlrpc_parser() -> argparse.ArgumentParser:
+    desc = mode_header("xmlrpc", Fore.RED, "WordPress XML-RPC brute-force — tests credentials via wp.getUsersBlogs")
+    usage = (
+        f"  {Fore.YELLOW}Usage:{Style.RESET_ALL}  PathPlunderer.py -m xmlrpc -u https://target.com -U admin -P passwords.txt\n"
+        f"  {Style.DIM}e.g.    PathPlunderer.py -m xmlrpc -u https://target.com -U users.txt -P rockyou.txt -t 20{Style.RESET_ALL}\n"
+    )
+    p = argparse.ArgumentParser(
+        prog="PathPlunderer.py -m xmlrpc",
+        description=desc + usage,
+        formatter_class=PPHelpFormatter,
+        add_help=False,
+    )
+
+    g = p.add_argument_group("Target")
+    g.add_argument("-u", "--url", metavar="URL", dest="url", required=False, help="WordPress target URL — xmlrpc.php appended automatically  (required)")
+
+    g = p.add_argument_group("Credentials")
+    g.add_argument("-U", "--username", metavar="USER|FILE", dest="userfile", required=False, help="Single username OR path to username list")
+    g.add_argument("-P", "--password", metavar="FILE", dest="passfile", required=False, help="Path to password list  (required)")
+
+    g = p.add_argument_group("Performance")
+    g.add_argument("-t", "--threads", metavar="N", dest="threads", type=int, default=10, help="Concurrent threads  (default: 10  — keep low if proxying through Burp)")
+    g.add_argument("--timeout", metavar="SEC", dest="timeout", type=int, default=10, help="Per-request timeout in seconds  (default: 10)")
+    g.add_argument("--delay", metavar="SEC", dest="delay", type=float, default=0.0, help="Delay between requests per thread  (e.g. 0.5)")
+
+    g = p.add_argument_group("Behaviour")
+    g.add_argument("--stop-on-first", action="store_true", dest="stop_on_first", default=False, help="Stop immediately after the first valid credential is found")
+
+    g = p.add_argument_group("TLS & Proxy")
+    g.add_argument("-k", "--insecure", action="store_true", dest="insecure", default=False, help="Disable TLS certificate verification  (also auto-set when using --proxy)")
+    g.add_argument("--proxy", metavar="URL", dest="proxy_url", default="", help="Upstream proxy  e.g. http://127.0.0.1:8080  (Burp Suite)")
+    g.add_argument("--burp", action="store_true", dest="burp", default=False, help="Shortcut: proxy 127.0.0.1:8080 + insecure  (Burp Suite)")
+
+    g = p.add_argument_group("Output")
+    g.add_argument("-o", "--output", metavar="FILE", dest="output", default=None, help="Save found credentials to file  (format: username:password per line)")
+    g.add_argument("-q", "--quiet", action="store_true", dest="quiet", default=False, help="Suppress banner")
+    g.add_argument("--np", "--no-progress", action="store_true", dest="no_progress", default=False, help="Hide progress bar")
+    g.add_argument("--nc", "--no-color", action="store_true", dest="no_color", default=False, help="Disable ANSI colours")
+    g.add_argument("--debug", action="store_true", dest="debug", default=False, help="Show full error tracebacks")
+    g.add_argument("-h", "--help", action="help", help="Show this help and exit")
+
+    return p
+
+
 MODES: Dict[str, Tuple[Callable[[], argparse.ArgumentParser], str, str]] = {
-    "dir": (_build_dir_parser, Fore.GREEN, "Web directory & file discovery + recursive crawl"),
-    "subdomain": (_build_subdomain_parser, Fore.MAGENTA, "DNS subdomain enumeration"),
-    "vhost": (_build_vhost_parser, Fore.BLUE, "Virtual host enumeration via Host: header"),
+    "dir": (_build_dir_parser, Fore.GREEN, "Web directory & file brute-force + recursive crawl + probe + 403 bypass + Wayback + secrets"),
+    "subdomain": (_build_subdomain_parser, Fore.MAGENTA, "DNS subdomain brute-force / enumeration"),
+    "vhost": (_build_vhost_parser, Fore.BLUE, "Virtual host brute-force via Host: header"),
+    "fuzz": (_build_fuzz_parser, Fore.YELLOW, "URL / body / header fuzzer  (replaces FUZZ keyword)"),
     "cloud": (_build_cloud_parser, Fore.CYAN, "Multi-cloud bucket enum  (S3 + GCP + Azure)"),
+    "xmlrpc": (_build_xmlrpc_parser, Fore.RED, "WordPress XML-RPC brute-force via xmlrpc.php"),
 }
 
 
@@ -394,7 +507,9 @@ def _print_root_help(no_color: bool = False) -> None:
         ("dir", "-u https://target.com -w common.txt --bypass-403 --wayback"),
         ("subdomain", "--domain target.com -w subdomains.txt --resolver 8.8.8.8"),
         ("vhost", "-u https://10.10.10.5 -w names.txt --domain htb.local --append-domain"),
+        ("fuzz", "-u 'https://target.com/api/v1/FUZZ' -w endpoints.txt"),
         ("cloud", "-k acmecorp -k acme-inc --disable-azure"),
+        ("xmlrpc", "-u https://target.com -U admin -P rockyou.txt -t 20"),
     ]
     for m, rest in examples:
         tqdm.write(f"    {dim}PathPlunderer.py -m {m:<9} {rest}{rst}")
@@ -690,6 +805,55 @@ def main(argv: Optional[List[str]] = None) -> None:
                 no_canonicalize_headers=args.no_canonicalize_headers,
             ).run()
 
+        elif mode == "fuzz":
+            _resolve_url_file(args, for_wordlist=True)
+            if not args.url:
+                mode_parser.error("-u/--url is required")
+            wordfile = args.wordfile or args.url_file
+            if not wordfile:
+                mode_parser.error("-w/--wordlist is required")
+            body_val = (args.data_urlencoded or args.data_json or args.body or "") or None
+            headers_val = args.headers or ""
+            if args.data_urlencoded and "content-type" not in headers_val.lower():
+                headers_val = (headers_val + ",Content-Type:application/x-www-form-urlencoded").lstrip(",")
+            if args.data_json and "content-type" not in headers_val.lower():
+                headers_val = (headers_val + ",Content-Type:application/json").lstrip(",")
+            method_val = "POST" if (body_val and args.method.upper() == "GET") else args.method
+
+            FuzzScanner(
+                url=args.url,
+                wordfile=wordfile,
+                threads=args.threads,
+                delay=args.delay,
+                wordlist_offset=args.wordlist_offset,
+                output=args.output,
+                exclude_status=args.exclude_status,
+                exclude_length=args.exclude_length,
+                body=body_val,
+                cookies=args.cookies,
+                headers=headers_val,
+                user=args.user,
+                password=args.password,
+                follow_redirect=args.follow_redirect,
+                method=method_val,
+                user_agent=args.user_agent,
+                random_agent=args.random_agent,
+                proxy_url=args.proxy_url,
+                insecure=args.insecure,
+                timeout=args.timeout,
+                retry=args.retry,
+                retry_attempts=args.retry_attempts,
+                client_cert=args.client_cert,
+                client_key=args.client_key,
+                quiet=args.quiet,
+                no_progress=args.no_progress,
+                no_error=args.no_error,
+                no_color=args.no_color,
+                debug=args.debug,
+                pattern_file=args.pattern_file,
+                no_canonicalize_headers=args.no_canonicalize_headers,
+            ).run()
+
         elif mode == "cloud":
             if not args.keywords and not args.keyfile:
                 mode_parser.error("At least one keyword required: -k KEYWORD  or  -kf FILE")
@@ -713,6 +877,33 @@ def main(argv: Optional[List[str]] = None) -> None:
                 quiet=args.quiet,
                 no_progress=args.no_progress,
                 no_error=args.no_error,
+                no_color=args.no_color,
+                debug=args.debug,
+            ).run()
+
+        elif mode == "xmlrpc":
+            if not args.url:
+                mode_parser.error("-u/--url is required")
+            if not args.userfile:
+                mode_parser.error("-U/--username is required")
+            if not args.passfile:
+                mode_parser.error("-P/--password is required")
+            proxy = args.proxy_url
+            if args.burp:
+                proxy = "http://127.0.0.1:8080"
+            XmlRpcScanner(
+                url=args.url,
+                userfile=args.userfile,
+                passfile=args.passfile,
+                threads=args.threads,
+                delay=args.delay,
+                timeout=args.timeout,
+                proxy_url=proxy,
+                insecure=args.insecure or bool(proxy),
+                output=args.output,
+                stop_on_first=args.stop_on_first,
+                quiet=args.quiet,
+                no_progress=args.no_progress,
                 no_color=args.no_color,
                 debug=args.debug,
             ).run()

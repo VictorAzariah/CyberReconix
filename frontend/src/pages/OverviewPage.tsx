@@ -196,7 +196,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
           <div>
             <div className="text-xs text-zinc-400">Latest Updates &amp; Backups</div>
             <div className="text-base font-bold text-zinc-100 mt-1">
-              v{data.latest_updates?.installed_version || '1.2.0'}
+              v{data.latest_updates?.installed_version || '2.0.0'}
             </div>
             <div className="text-[11px] text-zinc-400 mt-0.5">
               {data.latest_updates?.repo || 'VictorAzariah/CyberReconix'} &bull; {data.latest_updates?.backups_count ?? 0} backup(s)

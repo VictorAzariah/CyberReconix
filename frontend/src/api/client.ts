@@ -1,5 +1,6 @@
 import type {
   AIConfigPublic,
+  ApiAssessmentRecord,
   Asset,
   BurpConfig,
   ChecklistItem,
@@ -10,8 +11,10 @@ import type {
   GlobalSettings,
   OverviewData,
   Project,
+  RiskPlanSummary,
   ScanProfile,
   ScanTask,
+  ScheduledScan,
   ScopePolicy,
   ToolHelpResponse,
   ToolsSummary,
@@ -84,6 +87,37 @@ export const api = {
     request<{ run_id: string; task_ids: string[] }>('/api/scans/wapiti', { method: 'POST', body: JSON.stringify(body) }),
   launchKatana: (body: Record<string, unknown>) =>
     request<{ run_id: string; task_ids: string[] }>('/api/scans/katana', { method: 'POST', body: JSON.stringify(body) }),
+  launchApiAssessment: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/api-assessment', { method: 'POST', body: JSON.stringify(body) }),
+  listApiAssessments: (projectId: string) =>
+    request<ApiAssessmentRecord[]>(`/api/projects/${encodeURIComponent(projectId)}/api-assessments`),
+  getRiskPlan: (module: string, riskLevel: string) =>
+    request<RiskPlanSummary>(`/api/risk-profiles/${encodeURIComponent(module)}?risk_level=${encodeURIComponent(riskLevel)}`),
+  launchBloodHound: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[] }>('/api/scans/bloodhound', { method: 'POST', body: JSON.stringify(body) }),
+  getBloodHoundStatus: () => request<Record<string, unknown>>('/api/tools/bloodhound/status'),
+  importBloodHoundFile: async (projectId: string, file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/bloodhound/import`, { method: 'POST', body: fd })
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    return resp.json()
+  },
+  getProjectDiff: (projectId: string, runA: string, runB: string) =>
+    request<Record<string, unknown>>(`/api/projects/${encodeURIComponent(projectId)}/diff?run_a=${encodeURIComponent(runA)}&run_b=${encodeURIComponent(runB)}`),
+  listSchedules: (projectId?: string) =>
+    request<ScheduledScan[]>(projectId ? `/api/schedules?project_id=${encodeURIComponent(projectId)}` : '/api/schedules'),
+  createSchedule: (body: Record<string, unknown>) =>
+    request<ScheduledScan>('/api/schedules', { method: 'POST', body: JSON.stringify(body) }),
+  toggleSchedule: (id: string, enabled: boolean) =>
+    request<ScheduledScan>(`/api/schedules/${encodeURIComponent(id)}/toggle`, { method: 'POST', body: JSON.stringify({ enabled }) }),
+  runScheduleNow: (id: string) =>
+    request<{ schedule: ScheduledScan; launched: Record<string, unknown> }>(`/api/schedules/${encodeURIComponent(id)}/run-now`, { method: 'POST' }),
+  deleteSchedule: (id: string) =>
+    request<{ status: string }>(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getSqliVersions: () => request<Record<string, { installed: boolean; path?: string; version?: string | null }>>('/api/tools/sqli/versions'),
+  cveLookup: (body: { product: string; version: string; cpe?: string; extrainfo?: string }) =>
+    request<Record<string, unknown>>('/api/intel/cve-lookup', { method: 'POST', body: JSON.stringify(body) }),
 
   listDiscoveredPorts: (projectId: string, filter = 'all') =>
     request<DiscoveredPortRecord[]>(`/api/projects/${encodeURIComponent(projectId)}/ports?filter=${encodeURIComponent(filter)}`),
@@ -157,6 +191,8 @@ export const api = {
   restartDockerContainer: (name: string) => request<{ restarted: string; status: string; error?: string }>(`/api/docker/restart/${encodeURIComponent(name)}`, { method: 'POST' }),
 
   getAIConfig: () => request<AIConfigPublic>('/api/ai/config'),
+  getAIPrivacyStatus: () =>
+    request<{ local_ai_only: boolean; master_ai_disabled: boolean; privacy_mode: string; provider: string; ollama_binary_detected: boolean; ollama_running: boolean; ollama_models: string[]; cloud_ai_blocked: boolean }>('/api/ai/status'),
   updateAIConfig: (body: Record<string, unknown>) =>
     request<AIConfigPublic>('/api/ai/config', { method: 'PUT', body: JSON.stringify(body) }),
   clearAICredentials: () => request<AIConfigPublic>('/api/ai/credentials', { method: 'DELETE' }),
@@ -228,4 +264,16 @@ export const api = {
   syncBurpIssues: (body: { project_id: string; scan_task_id: string }) =>
     request<{ synced: number; scan_status: string }>('/api/burp/sync-issues', { method: 'POST', body: JSON.stringify(body) }),
   getBurpLogs: () => request<Array<{ id: number; detail: string; created_at: string }>>('/api/burp/logs'),
+  listBurpHistory: (projectId = '') =>
+    request<Array<{ id: string; project_id: string; method: string; url: string; status_code: number; request_raw: string; response_raw: string; created_at: string }>>(
+      projectId ? `/api/burp/history?project_id=${encodeURIComponent(projectId)}` : '/api/burp/history',
+    ),
+  startBurpScan: (body: { project_id: string; urls: string[] }) =>
+    request<{ started: boolean; task_id?: string; detail?: string }>('/api/burp/scan/start', { method: 'POST', body: JSON.stringify(body) }),
+  stopBurpScan: (taskId: string) =>
+    request<{ stopped: boolean }>(`/api/burp/scan/${encodeURIComponent(taskId)}/stop`, { method: 'POST' }),
+  getWpscanKeyStatus: () => request<{ configured: boolean; key_preview: string; valid?: boolean; error?: string }>('/api/tools/wpscan/key'),
+  setWpscanKey: (api_key: string) => request<{ configured: boolean; key_preview: string }>('/api/tools/wpscan/key', { method: 'PUT', body: JSON.stringify({ api_key }) }),
+  deleteWpscanKey: () => request<{ configured: boolean }>('/api/tools/wpscan/key', { method: 'DELETE' }),
+  testWpscanKey: () => request<{ configured: boolean; key_preview: string; valid?: boolean; error?: string }>('/api/tools/wpscan/key/test', { method: 'POST' }),
 }

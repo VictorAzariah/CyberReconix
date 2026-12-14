@@ -12,6 +12,10 @@ const TASK_MODES = [
   { id: 'dedup_review', label: 'Deduplication Analysis' },
   { id: 'executive_summary', label: 'Draft Executive Summary' },
   { id: 'summarize_nmap', label: 'Summarize Tool Output' },
+  { id: 'analyze_http', label: 'Analyze HTTP Request/Response' },
+  { id: 'analyze_js', label: 'Analyze JS/TS Code / Endpoints' },
+  { id: 'suggest_next_steps', label: 'Suggest Safe Verification Next Steps' },
+  { id: 'false_positive_check', label: 'False Positive Verification Review' },
   { id: 'explain_error', label: 'Explain Command Output / Error' },
 ]
 
@@ -96,6 +100,10 @@ export function AIAssistantPage({
               {!aiCfg.master_ai_disabled && aiCfg.provider === 'builtin_qwen' && ` (${aiCfg.builtin_qwen_model})`}
               {!aiCfg.master_ai_disabled && aiCfg.provider === 'ollama' && ` (${aiCfg.ollama_model})`}
               {!aiCfg.master_ai_disabled && aiCfg.provider === 'openrouter' && ` (${aiCfg.openrouter_custom_model || aiCfg.openrouter_model})`}
+              {' '}&bull; Privacy:{' '}
+              <strong className={aiCfg.local_ai_only ? 'text-emerald-300' : 'text-amber-300'}>
+                {aiCfg.local_ai_only ? 'Local AI Only' : 'Cloud Explicit'}
+              </strong>
             </span>
           </div>
           {aiCfg.provider === 'openrouter' && !aiCfg.master_ai_disabled && (

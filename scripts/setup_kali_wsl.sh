@@ -25,7 +25,7 @@ echo "[2/4] Setting up Linux WSL Python virtual environment (.venv_wsl)..."
 python3 -m venv .venv_wsl
 .venv_wsl/bin/pip install --upgrade pip
 .venv_wsl/bin/pip install -r requirements.txt
-.venv_wsl/bin/pip install offat wapiti3 ssh-audit
+.venv_wsl/bin/pip install offat wapiti3 ssh-audit arjun bloodhound
 
 echo "[3/4] Installed Kali security packages & Python packages cleanly via non-interactive apt/pip."
 echo "       Verify status with: .venv_wsl/bin/python cyberreconix.py --check-tool-status"

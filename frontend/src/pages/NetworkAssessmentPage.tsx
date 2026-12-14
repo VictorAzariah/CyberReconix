@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, Download, Globe, HelpCircle, Network, Play, RefreshCw, Server, ShieldAlert, Upload } from 'lucide-react'
 import { api } from '../api/client'
-import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
-import type { DiscoveredPortRecord } from '../types'
+import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
+import type { DiscoveredPortRecord, RiskLevel } from '../types'
 
 const SERVICE_CHECKS = [
   { id: 'ssh', label: 'SSH / SFTP (KEX, ciphers, ssh-audit)' },
@@ -58,6 +58,8 @@ export function NetworkAssessmentPage({
   const [netPorts, setNetPorts] = useState('21,22,23,25,80,110,111,139,143,161,389,443,445,636,1433,1883,2049,2375,3306,3389,5432,5900,5985,6379,8080,8443,9200,11211,27017')
   const [snmpComm, setSnmpComm] = useState('')
   const [selectedChecks, setSelectedChecks] = useState<string[]>(SERVICE_CHECKS.map((c) => c.id))
+  const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
+  const [approveHighRisk, setApproveHighRisk] = useState(false)
 
   // All-port Web Detection Results Table
   const [portFilter, setPortFilter] = useState('all')
@@ -115,6 +117,14 @@ export function NetworkAssessmentPage({
       </div>
 
       <PreScanChecklistPanel show={showChecklist} filterIds={['nmap_tcp', 'network_misconfig', 'web_tls_assessor', 'katana_crawl', 'wapiti_safe']} onOpenHelp={onOpenHelp} />
+
+      <RiskSelectorPanel
+        module="network"
+        riskLevel={riskLevel}
+        onChangeRisk={setRiskLevel}
+        approveHighRisk={approveHighRisk}
+        onChangeApproveHighRisk={setApproveHighRisk}
+      />
 
       <div className="flex flex-wrap gap-2">
         {[
@@ -271,13 +281,16 @@ export function NetworkAssessmentPage({
                     run_udp: runUdp,
                     run_katana: runKatana,
                     run_wapiti: runWapiti,
+                    risk_level: riskLevel,
+                    approve_high_risk_intrusive: approveHighRisk,
                   })
                   onLaunched()
                 } catch (e) {
                   setErr((e as Error).message)
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+              disabled={riskLevel === 'high' && !approveHighRisk}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
             >
               <Play className="w-3.5 h-3.5" /> Start Network Scan
             </button>
@@ -339,6 +352,8 @@ export function NetworkAssessmentPage({
                     confirm_ignore_invalid: confirmInvalidPort,
                     run_katana: runKatana,
                     run_wapiti: runWapiti,
+                    risk_level: riskLevel,
+                    approve_high_risk_intrusive: approveHighRisk,
                   })
                   onLaunched()
                 } catch (e) {
@@ -423,13 +438,16 @@ export function NetworkAssessmentPage({
                   ports: netPorts.split(',').map((s) => Number(s.trim())).filter(Boolean),
                   explicit_snmp_communities: snmpComm.split(',').map((s) => s.trim()).filter(Boolean),
                   checks: selectedChecks,
+                  risk_level: riskLevel,
+                  approve_high_risk_intrusive: approveHighRisk,
                 })
                 onLaunched()
               } catch (e) {
                 setErr((e as Error).message)
               }
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+            disabled={riskLevel === 'high' && !approveHighRisk}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
           >
             <Play className="w-3.5 h-3.5" /> Run Deep Network Audit
           </button>

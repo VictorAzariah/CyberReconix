@@ -38,6 +38,7 @@ SUITES: Dict[str, Tuple[str, List[str]]] = {
             "backend/tests/test_adapters.py",
             "backend/tests/test_cyberreconix_modules.py",
             "backend/tests/test_advanced_tools_and_burp.py",
+            "backend/tests/test_v2_features.py",
         ],
     ),
     "integration": (
@@ -70,7 +71,7 @@ def _infer_feature_and_mode(suite_name: str, test_name: str) -> Tuple[str, str]:
     if suite_name == "docker":
         return "Docker Compose health, worker logs/restart, raw caps & PG persistence", "Docker Compose"
     if suite_name == "ui":
-        return "Pitch-black UI workflows, live scan restart, triage, report export", "Headless Browser + Local Daemon"
+        return "Dark/Light UI workflows, API module, live scan restart, triage, report export", "Headless Browser + Local Daemon"
     if suite_name == "cli":
         if "restart" in n or "concurrency" in n:
             return "Individual scan restart & bounded concurrent execution", "FastAPI TestClient + Local Lab"

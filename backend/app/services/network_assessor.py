@@ -32,14 +32,21 @@ from app.core.scope_engine import ScopeEngine
 from app.core.task_engine import TaskContext
 from app.services.network_probes import (
     probe_amqp_banner,
+    probe_dhcp_exposure,
+    probe_dns_recursion,
     probe_ftp_posture,
+    probe_ftps_posture,
     probe_http_infra_api,
+    probe_ike_ipsec_isakmp,
+    probe_kerberos_posture,
     probe_ldap_anonymous_bind,
     probe_memcached_posture,
     probe_mongodb_posture,
     probe_mqtt_anonymous,
     probe_mssql_prelogin,
     probe_mysql_greeting,
+    probe_netbios_nbns,
+    probe_oracle_tns,
     probe_pop3_imap_posture,
     probe_postgresql_posture,
     probe_rdp_posture,
@@ -50,6 +57,7 @@ from app.services.network_probes import (
     probe_snmp_explicit,
     probe_ssh_algorithms,
     probe_telnet_banner,
+    probe_tftp_readiness,
     probe_vnc_rfb,
 )
 
@@ -108,17 +116,24 @@ class NetworkAssessor:
         service_map: Optional[Dict[int, str]] = None,
         explicit_snmp_communities: Optional[List[str]] = None,
         checks: Optional[List[str]] = None,
+        risk_level: str = "low",
     ) -> List[Dict[str, Any]]:
         results: List[Dict[str, Any]] = []
         active_checks = set(
             checks
             or [
-                "ssh", "smb", "ldap", "snmp", "ftp", "nfs", "rpc", "rdp", "winrm",
-                "telnet", "vnc", "databases", "messaging", "infra_apis", "tls", "dns",
+                "ssh", "smb", "netbios", "ldap", "kerberos", "snmp", "ftp", "ftps", "nfs", "rpc",
+                "rdp", "winrm", "telnet", "vnc", "databases", "oracle", "messaging", "infra_apis",
+                "tls", "dns", "tftp", "dhcp", "vpn",
             ]
         )
-        port_list = ports or [21, 22, 23, 25, 80, 110, 111, 139, 143, 161, 389, 443, 445, 636, 1433, 1883, 2049, 2375, 3306, 3389, 5432, 5672, 5900, 5985, 6379, 8080, 8443, 9200, 11211, 27017]
+        port_list = ports or [
+            21, 22, 23, 25, 53, 67, 69, 80, 88, 110, 111, 137, 139, 143, 161, 389,
+            443, 445, 500, 636, 990, 1433, 1521, 1883, 2049, 2375, 3306, 3389,
+            5060, 5432, 5672, 5900, 5985, 6379, 8080, 8443, 9200, 11211, 27017,
+        ]
         svc_hints = {k: (v or "").lower() for k, v in (service_map or {}).items()}
+        risk_norm = (risk_level or "low").lower().strip()
 
         ssh_audit_bin = _find(["ssh-audit"])
         sslscan_bin = _find(["sslscan"])
@@ -654,18 +669,116 @@ class NetworkAssessor:
                         except Exception:
                             pass
 
-            # 13. Reviewed non-destructive Nmap NSE follow-up
+            # 13. Extended v2.0 protocol coverage across LOW / MEDIUM / HIGH (FTPS, DNS recursion, NetBIOS, Kerberos, Oracle, TFTP, VPN/IKE, DHCP)
+            for p in port_list:
+                svc = svc_hints.get(p, "")
+                if "ftps" in active_checks and self._service_matches(p, svc, (990,), ("ftps",)):
+                    ftps = await asyncio.to_thread(probe_ftps_posture, target, p)
+                    if ftps.get("is_ftps"):
+                        checks_run.append(f"ftps:{p}")
+                        if ftps.get("tls_version") in ("TLSv1", "TLSv1.1", "SSLv3"):
+                            host_findings.append({
+                                "title": f"FTPS Deprecated TLS Version ({ftps.get('tls_version')}) (Port {p})",
+                                "severity": "medium",
+                                "confidence": "high",
+                                "cwe": "CWE-326",
+                                "port": p,
+                                "service": "ftps",
+                                "evidence": str(ftps),
+                                "description": "Implicit FTPS service accepts deprecated SSL/TLS protocol versions.",
+                                "recommended_fix": "Disable TLS 1.0/1.1 on the FTPS listener.",
+                                "method": "CyberReconix FTPS Handshake Audit",
+                            })
+                if "dns" in active_checks and self._service_matches(p, svc, (53,), ("domain", "dns")):
+                    dns_rec = await asyncio.to_thread(probe_dns_recursion, target, p)
+                    if dns_rec.get("is_dns"):
+                        checks_run.append(f"dns:{p}")
+                        if dns_rec.get("recursion_available"):
+                            host_findings.append({
+                                "title": f"Open DNS Recursion Enabled (Port {p})",
+                                "severity": "medium",
+                                "confidence": "high",
+                                "cwe": "CWE-284",
+                                "port": p,
+                                "service": "dns",
+                                "evidence": f"DNS RD=1 query to {target}:{p} returned RA=1 (rcode=0).",
+                                "description": "Nameserver permits recursive DNS resolution from untrusted hosts.",
+                                "recommended_fix": "Restrict DNS recursion strictly to internal authorized resolvers.",
+                                "method": "CyberReconix DNS Recursion Check",
+                            })
+                if "netbios" in active_checks and self._service_matches(p, svc, (137,), ("netbios", "nbns")):
+                    nb = await asyncio.to_thread(probe_netbios_nbns, target, p)
+                    if nb.get("is_nbns"):
+                        checks_run.append(f"netbios:{p}")
+                        host_findings.append({
+                            "title": f"NetBIOS Name Service (NBNS) Responding (UDP/{p})",
+                            "severity": "low",
+                            "confidence": "high",
+                            "cwe": "CWE-200",
+                            "port": p,
+                            "service": "netbios",
+                            "evidence": f"NBSTAT response ({nb.get('response_bytes')} bytes) from {target}:{p}.",
+                            "description": "Legacy NetBIOS Name Service responds to node status queries.",
+                            "recommended_fix": "Disable NetBIOS over TCP/IP unless strictly required by legacy Windows systems.",
+                            "method": "CyberReconix NBSTAT UDP Probe",
+                        })
+                if "kerberos" in active_checks and self._service_matches(p, svc, (88,), ("kerberos", "kpasswd")):
+                    krb = await asyncio.to_thread(probe_kerberos_posture, target, p)
+                    if krb.get("is_kerberos_open"):
+                        checks_run.append(f"kerberos:{p}")
+                if "oracle" in active_checks and self._service_matches(p, svc, (1521,), ("oracle", "tns")):
+                    ora = await asyncio.to_thread(probe_oracle_tns, target, p)
+                    if ora.get("is_oracle_tns"):
+                        checks_run.append(f"oracle:{p}")
+                        host_findings.append({
+                            "title": f"Oracle TNS Listener Exposed (Port {p})",
+                            "severity": "medium",
+                            "confidence": "high",
+                            "cwe": "CWE-284",
+                            "port": p,
+                            "service": "oracle-tns",
+                            "evidence": f"Oracle TNS listener responded ({ora})",
+                            "description": "Oracle Database TNS listener is network reachable; restrict via ACL (`VALIDNODE_CHECKING`).",
+                            "recommended_fix": "Restrict TNS listener IP access via `TCP.VALIDNODE_CHECKING` and encrypt connections with TCPS.",
+                            "method": "CyberReconix Oracle TNS Probe",
+                        })
+                if "tftp" in active_checks and self._service_matches(p, svc, (69,), ("tftp",)):
+                    tftp = await asyncio.to_thread(probe_tftp_readiness, target, p)
+                    if tftp.get("is_tftp"):
+                        checks_run.append(f"tftp:{p}")
+                        host_findings.append({
+                            "title": f"Unauthenticated TFTP Service Exposed (UDP/{p})",
+                            "severity": "medium",
+                            "confidence": "high",
+                            "cwe": "CWE-306",
+                            "port": p,
+                            "service": "tftp",
+                            "evidence": f"TFTP server responded to probe RRQ on {target}:{p}: {tftp.get('error_msg')}",
+                            "description": "TFTP lacks built-in authentication or encryption.",
+                            "recommended_fix": "Disable TFTP or replace with SFTP/HTTPS for provisioning.",
+                            "method": "CyberReconix TFTP UDP Probe",
+                        })
+                if "vpn" in active_checks and self._service_matches(p, svc, (500, 4500), ("isakmp", "ike", "ipsec", "openvpn", "wireguard")):
+                    ike = await asyncio.to_thread(probe_ike_ipsec_isakmp, target, p)
+                    if ike.get("is_ike_vpn"):
+                        checks_run.append(f"vpn:{p}")
+                if "dhcp" in active_checks and self._service_matches(p, svc, (67,), ("dhcp", "bootp")):
+                    dhcp = await asyncio.to_thread(probe_dhcp_exposure, target, p)
+                    if dhcp.get("responded"):
+                        checks_run.append(f"dhcp:{p}")
+
+            # 14. Reviewed non-destructive Nmap NSE follow-up (depth scales with risk_level)
             nmap = NmapAdapter()
-            if nmap.is_available() and ("nfs" in active_checks or "tls" in active_checks):
-                nse_ports = [p for p in port_list if p in (443, 445, 2049, 8443)]
+            if nmap.is_available() and risk_norm in ("medium", "high") and ("nfs" in active_checks or "tls" in active_checks or "smb" in active_checks):
+                nse_ports = [p for p in port_list if p in (22, 80, 443, 445, 2049, 8080, 8443)]
                 if nse_ports:
                     try:
                         args = build_service_enum_command(
                             nmap.binary,  # type: ignore[arg-type]
                             target,
                             nse_ports,
-                            rate_pps=5.0,
-                            scripts=["nfs-showmount", "ssl-enum-ciphers", "smb2-security-mode"],
+                            scripts=["nfs-showmount", "ssl-enum-ciphers", "smb2-security-mode", "ssh2-enum-algorithms"],
+                            risk_level=risk_norm,
                         )
                         _, hosts = await nmap.run_scan(ctx, args, timeout_sec=180.0)
                         for h in hosts:
@@ -687,5 +800,5 @@ class NetworkAssessor:
                     except Exception:
                         pass
 
-            results.append({"target": target, "checks_run": sorted(set(checks_run)), "findings": host_findings})
+            results.append({"target": target, "risk_level": risk_norm, "checks_run": sorted(set(checks_run)), "findings": host_findings})
         return results

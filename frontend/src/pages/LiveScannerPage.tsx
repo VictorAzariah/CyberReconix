@@ -220,6 +220,10 @@ export function LiveScannerPage({
                     <span>Findings: <strong className="text-zinc-200">{t.findings_discovered}</strong></span>
                     <span>Rate: <strong className="text-zinc-200">{t.current_rate} req/s</strong></span>
                     <span>Elapsed: <strong className="text-zinc-200">{formatElapsed(t.started_at, t.finished_at)}</strong></span>
+                    {t.risk_level && <span>Risk: <strong className="uppercase text-cyan-300">{t.risk_level}</strong></span>}
+                    {t.pid ? <span>PID: <strong className="font-mono text-zinc-200">{t.pid}</strong></span> : null}
+                    {typeof t.memory_mb === 'number' && t.memory_mb > 0 && <span>RAM: <strong className="text-emerald-300">{t.memory_mb.toFixed(1)} MB</strong></span>}
+                    {typeof t.cpu_percent === 'number' && t.cpu_percent > 0 && <span>CPU: <strong className="text-amber-300">{t.cpu_percent.toFixed(1)}%</strong></span>}
                   </div>
                   {isActive ? (
                     <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cyberreconix"
-version = "1.2.0"
-description = "CyberReconix — Self-Hosted Automated Attack Surface Discovery & Security Assessment Platform"
+version = "2.0.0"
+description = "CyberReconix — Unified Security Assessment and Penetration Testing Platform"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

@@ -199,6 +199,24 @@ def build_validated_custom_command(tool: str, target: str, options: Dict[str, An
         args = ["dnsx", "-d", t, "-a", "-aaaa", "-cname", "-mx", "-ns", "-txt", "-resp", "-json", "-silent"]
     elif tool == "whatweb":
         args = ["whatweb", "-a", "1", "--color=never", "--log-json=-", t]
+    elif tool == "sqlmap":
+        from app.adapters.sqli_adapter import build_safe_sqlmap_command, find_sqlmap
+        b = find_sqlmap() or "sqlmap"
+        args = build_safe_sqlmap_command(b, t, parameter=str(options.get("parameter") or ""))
+    elif tool == "ghauri":
+        from app.adapters.sqli_adapter import build_safe_ghauri_command, find_ghauri
+        b = find_ghauri() or "ghauri"
+        args = build_safe_ghauri_command(b, t, parameter=str(options.get("parameter") or ""))
+    elif tool == "kiterunner":
+        from app.adapters.kiterunner_adapter import build_safe_kiterunner_command, default_api_wordlist, find_kiterunner
+        b = find_kiterunner() or "kr"
+        args = build_safe_kiterunner_command(b, t, str(options.get("wordlist") or default_api_wordlist() or "api-endpoints.txt"))
+    elif tool == "arjun":
+        args = ["arjun", "-u", t, "-t", "2", "--rate-limit", str(int(min(rate, 5))), "-oJ", "arjun.json"]
+    elif tool == "bloodhound_python":
+        from app.adapters.bloodhound_adapter import build_safe_bloodhound_python_command, find_bloodhound_python
+        b = find_bloodhound_python() or "bloodhound-python"
+        args = build_safe_bloodhound_python_command(b, domain=t, collection_methods=str(options.get("collection_methods") or "DCOnly"), output_dir=".")
     else:
         raise ValueError(f"Unsupported tool: {tool}")
 
