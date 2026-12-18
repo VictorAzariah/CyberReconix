@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.1.1 (2026-12-18)
+
+### Visual Branding, Web UI Logo Polish & Documentation Showcase
+- **Official FlawHawk Crest, Banner & GitHub Assets**: Added crisp minimal perched-hawk SVG/PNG emblem (`docs/branding/flawhawk-logo.svg`, `flawhawk-logo.png`), GitHub README/Release widescreen banner (`docs/branding/flawhawk-banner.png`), and 2:1 GitHub Social Preview graphic (`docs/branding/flawhawk-social-preview.png`).
+- **Consistent Logo Integration Across Web & Reports**: Updated `FlawHawkLogo.tsx` with a self-contained obsidian crest and cyan targeting reticle so the mark stays crisp across Pitch-Black Mode and Light Mode, wired it into the sidebar header, Overview dashboard hero header, `frontend/public/` favicons (`favicon.svg`, `flawhawk-logo.svg`, `flawhawk-logo.png`), and HTML report covers (`backend/app/reports/generator.py`).
+- **README Capability Showcase & Release Packaging**: Revamped `README.md` with hero banner artwork, capabilities overview, interface gallery, and bumped unified metadata to `v2.1.1` across `backend/app/config.py`, `flawhawk/__init__.py`, `setup.py`, `pyproject.toml`, `frontend/package.json`, and `test_v2_1_flawhawk.py`.
+
 ## v2.1.0 (2026-12-18)
 
 ### Rebrand, Architecture, Integrations & Bug Fixes

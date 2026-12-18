@@ -331,12 +331,33 @@ class ReportGenerator:
 <body>
 <div class="container">
   <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">
-    <svg width="36" height="36" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="FlawHawk">
-      <rect width="64" height="64" rx="14" fill="#050505" stroke="#22D3EE" stroke-width="2"/>
-      <path d="M15 47C15 39 20 31 27 25C29.5 18.5 34.5 13 40.5 13C43.5 13 45.5 14.8 46.2 17.5C48.8 18 51.2 19.6 52.2 21.8C49.8 22.3 48.2 22.1 46.8 21.5C47.3 29 44 37.5 36.5 43.2C31.2 47.2 24.5 48.5 15 47Z" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M19.5 44.5L10.5 52.5" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/>
-      <path d="M27.5 46.8L25.5 54M35 44.2L35.2 54" stroke="#22D3EE" stroke-width="3.2" stroke-linecap="round"/>
-      <circle cx="42" cy="18.2" r="2.2" fill="#22D3EE"/>
+    <svg width="42" height="42" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="FlawHawk">
+      <defs>
+        <linearGradient id="fh_rep_bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#0B1220"/>
+          <stop offset="100%" stop-color="#04060C"/>
+        </linearGradient>
+        <linearGradient id="fh_rep_rim" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.95"/>
+          <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#A855F7" stop-opacity="0.75"/>
+        </linearGradient>
+        <linearGradient id="fh_rep_cyan" x1="40" y1="28" x2="96" y2="98" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#67E8F9"/>
+          <stop offset="100%" stop-color="#06B6D4"/>
+        </linearGradient>
+      </defs>
+      <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#fh_rep_bg)" stroke="url(#fh_rep_rim)" stroke-width="3"/>
+      <path d="M32 16H96L112 32V96L96 112H32L16 96V32L32 16Z" stroke="#1E293B" stroke-width="1.5"/>
+      <path d="M22 36V22H36M92 22H106V36M106 92V106H92M36 106H22V92" stroke="#22D3EE" stroke-width="2" stroke-linecap="round" stroke-opacity="0.65"/>
+      <path d="M32 100H94" stroke="#1E293B" stroke-width="3" stroke-linecap="round"/>
+      <path d="M55 90L51 100M69 86L69 100" stroke="url(#fh_rep_cyan)" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M38 86L23 100" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
+      <path d="M34 89C34 73 43 57 57 46C61.5 34 70 25 80 25C85.5 25 89.2 28.2 90.4 33C95.4 33.8 100 36.8 102 41C97.4 42.2 94.2 41.8 91.6 40.6C92.4 55 86 71 72 82C62 89.5 49 92 34 89Z" stroke="#FFFFFF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" fill="#09101C"/>
+      <path d="M51 73C58 63 69 57.5 82 57" stroke="url(#fh_rep_cyan)" stroke-width="4.4" stroke-linecap="round"/>
+      <path d="M58 80C65 73.5 73.5 70 81 69.5" stroke="#38BDF8" stroke-width="2.8" stroke-linecap="round" stroke-opacity="0.7"/>
+      <circle cx="82.5" cy="34.5" r="3.4" fill="#22D3EE"/>
+      <circle cx="83.3" cy="33.8" r="1.1" fill="#FFFFFF"/>
     </svg>
     <h1 style="margin:0">{html.escape(APP_NAME)} Security Assessment Report</h1>
   </div>

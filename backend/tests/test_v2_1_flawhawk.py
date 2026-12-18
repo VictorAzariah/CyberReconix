@@ -1,6 +1,6 @@
 """
-FlawHawk v2.1.0 Comprehensive Regression & Feature Matrix Tests:
-- FlawHawk rebrand & v2.1.0 metadata across config & web UI root (`/`)
+FlawHawk v2.1.1 Comprehensive Regression & Feature Matrix Tests:
+- FlawHawk rebrand & v2.1.1 metadata across config & web UI root (`/`)
 - HTTP 400 (never HTTP 500) on empty or missing `project_id` across scan endpoints
 - Silent open Telnet listener always reported (CWE-319) even with zero banner bytes
 - Specific CVE validation (`CVE-YYYY-NNNN`) & Nuclei `-id` integration
@@ -77,13 +77,13 @@ def _create_loopback_project(client: TestClient, name: str = "FlawHawkTestProjec
 def test_rebrand_version_tagline_and_root_ui(api_client):
     client, _app = api_client
     assert APP_NAME == "FlawHawk"
-    assert APP_VERSION == "2.1.0"
+    assert APP_VERSION == "2.1.1"
     assert APP_TAGLINE == "Find the Flaw. Prove the Risk."
 
     h = client.get("/api/health")
     assert h.status_code == 200
     assert h.json()["app"] == "FlawHawk"
-    assert h.json()["version"] == "2.1.0"
+    assert h.json()["version"] == "2.1.1"
 
     root = client.get("/")
     assert root.status_code == 200
@@ -301,3 +301,36 @@ def test_kiterunner_routes_kite_and_api_tools_and_gcloud(api_client):
     # Safety boundary verification: zero multi-wordlist POST Intruder or loxs brute endpoints exist
     paths = set(client.get("/openapi.json").json()["paths"].keys())
     assert not any("loxs" in p.lower() or "intruder" in p.lower() for p in paths)
+
+
+def test_brand_assets_static_files_and_report_crest(api_client):
+    client, _app = api_client
+    repo_root = Path(__file__).resolve().parents[2]
+    for rel in (
+        "docs/branding/flawhawk-logo.svg",
+        "docs/branding/flawhawk-logo.png",
+        "docs/branding/flawhawk-banner.png",
+        "docs/branding/flawhawk-social-preview.png",
+    ):
+        assert (repo_root / rel).is_file(), f"Missing brand asset: {rel}"
+
+    dist_dir = repo_root / "frontend" / "dist"
+    if (dist_dir / "index.html").is_file():
+        svg_r = client.get("/flawhawk-logo.svg")
+        assert svg_r.status_code == 200
+        assert "<svg" in svg_r.text and "FlawHawk Logo" in svg_r.text
+
+        fav_r = client.get("/favicon.svg")
+        assert fav_r.status_code == 200
+        assert "<svg" in fav_r.text
+
+        png_r = client.get("/flawhawk-logo.png")
+        assert png_r.status_code == 200
+        assert png_r.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    pid = _create_loopback_project(client, "BrandReportProj")
+    rep = client.get(f"/api/projects/{pid}/reports/html")
+    assert rep.status_code == 200
+    assert 'aria-label="FlawHawk"' in rep.text
+    assert "fh_rep_bg" in rep.text
+

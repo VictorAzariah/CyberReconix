@@ -1,0 +1,74 @@
+<svg viewBox="0 0 1280 380" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FlawHawk Banner">
+  <defs>
+    <linearGradient id="bg_grad" x1="0" y1="0" x2="1280" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#020408"/>
+      <stop offset="50%" stop-color="#070D19"/>
+      <stop offset="100%" stop-color="#03050B"/>
+    </linearGradient>
+    <radialGradient id="glow_cyan" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(215 190) rotate(90) scale(220 260)">
+      <stop stop-color="#06B6D4" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow_violet" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1090 120) rotate(90) scale(210 280)">
+      <stop stop-color="#A855F7" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#A855F7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="plate_bg" x1="110" y1="80" x2="310" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1324"/>
+      <stop offset="100%" stop-color="#04070E"/>
+    </linearGradient>
+    <linearGradient id="plate_rim" x1="110" y1="80" x2="310" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="55%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="0.7" stroke-opacity="0.35"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="380" rx="20" fill="url(#bg_grad)"/>
+  <rect width="1280" height="380" rx="20" fill="url(#grid)"/>
+  <rect width="1280" height="380" rx="20" fill="url(#glow_cyan)"/>
+  <rect width="1280" height="380" rx="20" fill="url(#glow_violet)"/>
+  <rect x="1.5" y="1.5" width="1277" height="377" rx="19" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Emblem Lockup (Centered Left) -->
+  <g transform="translate(105, 80) scale(1.72)">
+    <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#plate_bg)" stroke="url(#plate_rim)" stroke-width="2.6"/>
+    <path d="M32 16H96L112 32V96L96 112H32L16 96V32L32 16Z" stroke="#1E293B" stroke-width="1.4"/>
+    <path d="M22 36V22H36M92 22H106V36M106 92V106H92M36 106H22V92" stroke="#22D3EE" stroke-width="2" stroke-linecap="round" stroke-opacity="0.7"/>
+    <path d="M32 100H94" stroke="#1E293B" stroke-width="3" stroke-linecap="round"/>
+    <path d="M55 90L51 100M69 86L69 100" stroke="#22D3EE" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M38 86L23 100" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M34 89C34 73 43 57 57 46C61.5 34 70 25 80 25C85.5 25 89.2 28.2 90.4 33C95.4 33.8 100 36.8 102 41C97.4 42.2 94.2 41.8 91.6 40.6C92.4 55 86 71 72 82C62 89.5 49 92 34 89Z" stroke="#FFFFFF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" fill="#09101C"/>
+    <path d="M51 73C58 63 69 57.5 82 57" stroke="#22D3EE" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M58 80C65 73.5 73.5 70 81 69.5" stroke="#38BDF8" stroke-width="2.8" stroke-linecap="round" stroke-opacity="0.75"/>
+    <circle cx="82.5" cy="34.5" r="3.4" fill="#22D3EE"/>
+    <circle cx="83.3" cy="33.8" r="1.1" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Title & Tagline Typography -->
+  <text x="380" y="158" fill="#FFFFFF" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif" font-size="72" font-weight="800" letter-spacing="7">FLAW<tspan fill="#22D3EE">HAWK</tspan></text>
+  <text x="384" y="198" fill="#94A3B8" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif" font-size="20" font-weight="600" letter-spacing="5.2">AUTOMATED VULNERABILITY ASSESSMENT</text>
+  <text x="384" y="242" fill="#E2E8F0" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif" font-size="24" font-weight="500">Find the Flaw. <tspan fill="#22D3EE" font-weight="700">Prove the Risk.</tspan></text>
+
+  <!-- Bottom Feature Pills -->
+  <g transform="translate(384, 276)" font-family="JetBrains Mono, Consolas, monospace" font-size="14" font-weight="600">
+    <rect x="0" y="0" width="154" height="34" rx="8" fill="#0B1324" stroke="#0891B2" stroke-width="1.2"/>
+    <text x="77" y="22" text-anchor="middle" fill="#67E8F9">44 Tools</text>
+
+    <rect x="168" y="0" width="198" height="34" rx="8" fill="#0B1324" stroke="#10B981" stroke-width="1.2"/>
+    <text x="267" y="22" text-anchor="middle" fill="#6EE7B7">Local AI · qwen3.5:2b</text>
+
+    <rect x="380" y="0" width="184" height="34" rx="8" fill="#0B1324" stroke="#8B5CF6" stroke-width="1.2"/>
+    <text x="472" y="22" text-anchor="middle" fill="#DDD6FE">Docker · Kali · Win</text>
+
+    <rect x="578" y="0" width="174" height="34" rx="8" fill="#0B1324" stroke="#F59E0B" stroke-width="1.2"/>
+    <text x="665" y="22" text-anchor="middle" fill="#FDE68A">76 Wordlists</text>
+  </g>
+
+  <!-- Version Pill Top Right -->
+  <rect x="1116" y="34" width="124" height="34" rx="17" fill="#0B1324" stroke="#22D3EE" stroke-width="1.4"/>
+  <text x="1178" y="56" text-anchor="middle" fill="#22D3EE" font-family="JetBrains Mono, Consolas, monospace" font-size="15" font-weight="700">v2.1.1</text>
+</svg>

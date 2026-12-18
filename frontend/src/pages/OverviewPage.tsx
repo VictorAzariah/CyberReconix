@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import { SeverityBadge, TaskStatusBadge } from '../components/Badges'
+import { FlawHawkLogo } from '../components/FlawHawkLogo'
 import type { OverviewData } from '../types'
 
 const SEV_COLORS: Record<string, string> = {
@@ -89,9 +90,12 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Security Operations Dashboard</h1>
-          <p className="text-xs text-zinc-400">Real-time attack surface inventory, job execution telemetry, tool health, and evidence-backed risk posture.</p>
+        <div className="flex items-center gap-3.5">
+          <FlawHawkLogo className="w-11 h-11 shrink-0" />
+          <div>
+            <h1 className="text-xl font-semibold text-zinc-100">Security Operations Dashboard</h1>
+            <p className="text-xs text-zinc-400">Real-time attack surface inventory, job execution telemetry, tool health, and evidence-backed risk posture.</p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
