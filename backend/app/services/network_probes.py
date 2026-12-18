@@ -34,7 +34,7 @@ def probe_ssh_algorithms(host: str, port: int = 22, timeout_sec: float = 4.0) ->
             banner = sock.recv(256).decode("ascii", errors="ignore").strip()
             if not banner.startswith("SSH-"):
                 return {"is_ssh": False, "banner": banner}
-            sock.sendall(b"SSH-2.0-CyberReconix_Audit\r\n")
+            sock.sendall(b"SSH-2.0-FlawHawk_Audit\r\n")
             pkt = sock.recv(4096)
             if len(pkt) < 22 or pkt[5] != 20:
                 return {"is_ssh": True, "banner": banner, "kex_parsed": False}
@@ -181,16 +181,23 @@ def probe_rdp_posture(host: str, port: int = 3389, timeout_sec: float = 4.0) -> 
 def probe_telnet_banner(host: str, port: int = 23, timeout_sec: float = 4.0) -> Dict[str, Any]:
     try:
         with socket.create_connection((host, port), timeout=timeout_sec) as sock:
-            data = sock.recv(512)
-            if not data:
-                return {"is_telnet": False}
+            sock.settimeout(min(timeout_sec, 2.5))
+            data = b""
+            try:
+                data = sock.recv(512)
+            except OSError:
+                data = b""
             has_iac = 0xFF in data
             txt = "".join(chr(b) for b in data if 32 <= b < 127 or b in (10, 13))
-            if has_iac or any(k in txt.lower() for k in ("login:", "telnet", "username:", "password:")):
-                return {"is_telnet": True, "banner": txt.strip()[:250]}
-            return {"is_telnet": False}
+            banner_matched = has_iac or any(k in txt.lower() for k in ("login:", "telnet", "username:", "password:", "welcome"))
+            return {
+                "is_telnet": banner_matched or port == 23,
+                "tcp_open": True,
+                "banner_confirmed": banner_matched,
+                "banner": txt.strip()[:250] or ("Telnet TCP listener open (silent/no banner)" if port == 23 else ""),
+            }
     except Exception as exc:
-        return {"is_telnet": False, "error": str(exc)}
+        return {"is_telnet": False, "tcp_open": False, "error": str(exc)}
 
 
 def probe_vnc_rfb(host: str, port: int = 5900, timeout_sec: float = 4.0) -> Dict[str, Any]:
@@ -306,7 +313,7 @@ def probe_smtp_posture(host: str, port: int = 25, timeout_sec: float = 4.0) -> D
             banner = sock.recv(512).decode("ascii", errors="ignore").strip()
             if not banner.startswith("220"):
                 return {"is_smtp": False}
-            sock.sendall(b"EHLO cyberreconix.local\r\n")
+            sock.sendall(b"EHLO flawhawk.local\r\n")
             ehlo = sock.recv(1024).decode("ascii", errors="ignore").strip()
             has_starttls = "STARTTLS" in ehlo.upper()
             sock.sendall(b"VRFY root\r\n")
@@ -384,7 +391,7 @@ def probe_amqp_banner(host: str, port: int = 5672, timeout_sec: float = 3.5) -> 
 
 
 def probe_sip_options(host: str, port: int = 5060, timeout_sec: float = 3.5) -> Dict[str, Any]:
-    msg = f"OPTIONS sip:{host} SIP/2.0\r\nVia: SIP/2.0/TCP {host}:{port}\r\nMax-Forwards: 1\r\nTo: <sip:{host}>\r\nFrom: <sip:audit@cyberreconix.local>;tag=1\r\nCall-ID: crx-1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n".encode("ascii")
+    msg = f"OPTIONS sip:{host} SIP/2.0\r\nVia: SIP/2.0/TCP {host}:{port}\r\nMax-Forwards: 1\r\nTo: <sip:{host}>\r\nFrom: <sip:audit@flawhawk.local>;tag=1\r\nCall-ID: crx-1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n".encode("ascii")
     try:
         with socket.create_connection((host, port), timeout=timeout_sec) as sock:
             sock.sendall(msg)
@@ -502,7 +509,7 @@ def probe_oracle_tns(host: str, port: int = 1521, timeout_sec: float = 4.0) -> D
 
 def probe_tftp_readiness(host: str, port: int = 69, timeout_sec: float = 3.0) -> Dict[str, Any]:
     """Detect exposed TFTP UDP/69 service via harmless non-existent file RRQ returning ERROR opcode 5."""
-    rrq = b"\x00\x01__cyberreconix_probe_nonexistent__\x00octet\x00"
+    rrq = b"\x00\x01__flawhawk_probe_nonexistent__\x00octet\x00"
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.settimeout(timeout_sec)

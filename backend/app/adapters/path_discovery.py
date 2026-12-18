@@ -8,6 +8,8 @@ Strict safety compliance:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import platform
 import random
@@ -219,7 +221,7 @@ class BuiltinSafeDirectoryScanner:
             soft_404_status: Optional[int] = None
             try:
                 async with self.rate_governor.throttle(host, per_host_rps=effective_rps):
-                    calib = await client.get(urljoin(normalized_base, f"__cyberreconix_calib_{rand_token}"))
+                    calib = await client.get(urljoin(normalized_base, f"__flawhawk_calib_{rand_token}"))
                     if calib.status_code in (200, 301, 302):
                         soft_404_status = calib.status_code
                         soft_404_len = len(calib.content)
@@ -302,7 +304,7 @@ class DirectoryDiscoveryService:
         """Run bundled PathPlunderer v4.3 in-process with strict safe options."""
         from pathplunderer.modes.dir.scanner import PathPlunderer
 
-        with tempfile.TemporaryDirectory(prefix="cyberreconix_pp_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="flawhawk_pp_") as tmpdir:
             # Cap oversized wordlists gracefully for low-resource responsiveness unless custom
             wl_p = Path(wordlist_path)
             lines = [ln for ln in wl_p.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip() and not ln.strip().startswith("#")]
@@ -349,7 +351,7 @@ class DirectoryDiscoveryService:
                 output_jsonl=out_json,
             )
 
-            # Bridge CyberReconix TaskContext pause/resume/cancellation to PathPlunderer's threading events
+            # Bridge FlawHawk TaskContext pause/resume/cancellation to PathPlunderer's threading events
             stop_watcher = None
             if ctx:
                 async def _watch_cancel() -> None:
@@ -369,8 +371,19 @@ class DirectoryDiscoveryService:
 
                 stop_watcher = asyncio.create_task(_watch_cancel())
 
+            def _run_pp_captured() -> str:
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    scanner.checkAndRun()
+                return buf.getvalue()
+
             try:
-                await asyncio.to_thread(scanner.checkAndRun)
+                pp_output = await asyncio.to_thread(_run_pp_captured)
+                if ctx and pp_output:
+                    for raw_ln in pp_output.splitlines():
+                        clean_ln = raw_ln.strip()
+                        if clean_ln:
+                            ctx.log(clean_ln[:300])
             finally:
                 if stop_watcher:
                     stop_watcher.cancel()
@@ -450,7 +463,7 @@ class DirectoryDiscoveryService:
                     attempts.append({"tool": "gobuster", "status": "unavailable", "detail": "Gobuster not installed"})
                     continue
                 try:
-                    with tempfile.TemporaryDirectory(prefix="cyberreconix_gb_") as tmpdir:
+                    with tempfile.TemporaryDirectory(prefix="flawhawk_gb_") as tmpdir:
                         args = build_safe_gobuster_command(bin_path, base_url, wordlist_path, rate_limit_rps=rate_limit_rps, threads=threads)
                         ver = (await probe_version(bin_path, ["--version"])) or "unknown"
                         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=300.0, tool_version=ver)
@@ -468,7 +481,7 @@ class DirectoryDiscoveryService:
                     attempts.append({"tool": "feroxbuster", "status": "unavailable", "detail": "Feroxbuster not installed"})
                     continue
                 try:
-                    with tempfile.TemporaryDirectory(prefix="cyberreconix_fx_") as tmpdir:
+                    with tempfile.TemporaryDirectory(prefix="flawhawk_fx_") as tmpdir:
                         args = build_safe_feroxbuster_command(bin_path, base_url, wordlist_path, rate_limit_rps=rate_limit_rps, threads=threads)
                         ver = (await probe_version(bin_path, ["--version"])) or "unknown"
                         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=300.0, tool_version=ver)

@@ -46,7 +46,7 @@ def select_wapiti_modules(
         if not mod:
             continue
         if mod in WAPITI_FORBIDDEN_MODULES:
-            raise UnsafeArgumentError(f"Wapiti module '{mod}' is disabled by CyberReconix safety policy.")
+            raise UnsafeArgumentError(f"Wapiti module '{mod}' is disabled by FlawHawk safety policy.")
         if mod in WAPITI_APPROVAL_MODULES and not approve_intrusive:
             raise UnsafeArgumentError(
                 f"Wapiti module '{mod}' may submit active state/injection probes and requires explicit approval."
@@ -172,7 +172,7 @@ class WapitiAdapter:
         if not self.binary:
             raise FileNotFoundError("Wapiti binary is not installed.")
         ver = await self.get_version()
-        with tempfile.TemporaryDirectory(prefix="cyberreconix_wapiti_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="flawhawk_wapiti_") as tmpdir:
             out_file = Path(tmpdir) / "wapiti_report.json"
             args = build_safe_wapiti_command(
                 self.binary,

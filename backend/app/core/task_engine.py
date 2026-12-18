@@ -248,7 +248,7 @@ class TaskEngine:
                 self._asyncio_tasks.pop(task_id, None)
                 self._processes.pop(task_id, None)
 
-        atask = asyncio.create_task(_run_wrapper(), name=f"cyberreconix-{task_id}")
+        atask = asyncio.create_task(_run_wrapper(), name=f"flawhawk-{task_id}")
         self._asyncio_tasks[task_id] = atask
         return task_id
 

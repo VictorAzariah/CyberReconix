@@ -317,7 +317,7 @@ class SQLiAssessmentAdapter:
                 if eng == "sqlmap"
                 else build_safe_ghauri_command(binary, target_url, parameter=parameter, data=data, cookie=cookie, headers=headers)
             )
-            with tempfile.TemporaryDirectory(prefix=f"cyberreconix_{eng}_") as tmpdir:
+            with tempfile.TemporaryDirectory(prefix=f"flawhawk_{eng}_") as tmpdir:
                 res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
 
             executions.append({

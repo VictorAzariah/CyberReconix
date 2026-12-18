@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Download, Globe, HelpCircle, Network, Play, RefreshCw, Server, ShieldAlert, Upload } from 'lucide-react'
+import { CheckCircle2, Download, FileCode2, Globe, HelpCircle, Network, Play, RefreshCw, Server, ShieldAlert, Upload } from 'lucide-react'
 import { api } from '../api/client'
-import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
-import type { DiscoveredPortRecord, RiskLevel } from '../types'
+import {
+  CommandPreviewPanel,
+  NoProjectBanner,
+  PreScanChecklistPanel,
+  ProjectProfileToolbar,
+  RiskSelectorPanel,
+  ToolPresetOverrideBox,
+} from '../components/AssessmentWidgets'
+import type { DiscoveredPortRecord, ImportScanPreview, RiskLevel } from '../types'
 
 const SERVICE_CHECKS = [
   { id: 'ssh', label: 'SSH / SFTP (KEX, ciphers, ssh-audit)' },
@@ -32,10 +39,12 @@ export function NetworkAssessmentPage({
   onLaunched: () => void
   onOpenHelp?: (tool: string) => void
 }) {
-  const [subTab, setSubTab] = useState<'mode1' | 'mode2' | 'network_audit' | 'web_ports'>('mode1')
+  const [subTab, setSubTab] = useState<'mode1' | 'mode2' | 'network_audit' | 'import' | 'web_ports'>('mode1')
   const [showChecklist, setShowChecklist] = useState(true)
   const [err, setErr] = useState('')
   const [statusMsg, setStatusMsg] = useState('')
+  const [specificCve, setSpecificCve] = useState('')
+  const [customToolArgs, setCustomToolArgs] = useState<Record<string, string>>({})
 
   // Mode 1
   const [ipsInput, setIpsInput] = useState('')
@@ -60,6 +69,19 @@ export function NetworkAssessmentPage({
   const [selectedChecks, setSelectedChecks] = useState<string[]>(SERVICE_CHECKS.map((c) => c.id))
   const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
   const [approveHighRisk, setApproveHighRisk] = useState(false)
+
+  // Import Nmap / Nessus
+  const [importRaw, setImportRaw] = useState('')
+  const [importFormat, setImportFormat] = useState<'auto' | 'nmap_on' | 'nmap_xml' | 'nmap_gnmap' | 'nessus_csv' | 'nessus_xml'>('auto')
+  const [importPreview, setImportPreview] = useState<ImportScanPreview | null>(null)
+  const [importConfirmOutScope, setImportConfirmOutScope] = useState(false)
+  const [importRunServiceEnum, setImportRunServiceEnum] = useState(false)
+  const [importRunNetworkAudit, setImportRunNetworkAudit] = useState(true)
+  const [importRunWebDiscovery, setImportRunWebDiscovery] = useState(true)
+  const [importRunDirDiscovery, setImportRunDirDiscovery] = useState(true)
+  const [importRunNuclei, setImportRunNuclei] = useState(true)
+  const [importRunKatana, setImportRunKatana] = useState(true)
+  const [importRunWapiti, setImportRunWapiti] = useState(false)
 
   // All-port Web Detection Results Table
   const [portFilter, setPortFilter] = useState('all')
@@ -126,11 +148,29 @@ export function NetworkAssessmentPage({
         onChangeApproveHighRisk={setApproveHighRisk}
       />
 
+      <NoProjectBanner selectedProjectId={selectedProjectId} />
+
+      <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div>
+          <label className="block text-zinc-400 mb-1">Optional Specific CVE Check (Nuclei <code className="text-cyan-300">-id</code>)</label>
+          <input
+            value={specificCve}
+            onChange={(e) => setSpecificCve(e.target.value)}
+            placeholder="e.g. CVE-2024-6387 or CVE-2021-44228"
+            className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+          />
+        </div>
+        <div className="md:col-span-2 flex items-end text-zinc-400">
+          When supplied, Nuclei runs that verified CVE ID alongside every detected web service and HTTP endpoint in Mode 1, Mode 2, Deep Audit, and Import Follow-up.
+        </div>
+      </div>
+
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'mode1' as const, label: 'Mode 1: IP Address List', icon: Server },
           { id: 'mode2' as const, label: 'Mode 2: Existing Port List', icon: Network },
           { id: 'network_audit' as const, label: 'Deep Service Posture (25+ Protocols)', icon: ShieldAlert },
+          { id: 'import' as const, label: 'Import Nmap / Nessus', icon: FileCode2 },
           { id: 'web_ports' as const, label: 'All-Port Web Detection Table', icon: Globe },
         ].map((t) => {
           const Icon = t.icon
@@ -253,8 +293,18 @@ export function NetworkAssessmentPage({
             </div>
           )}
 
+          <ToolPresetOverrideBox
+            tools={['nmap', 'nuclei', 'pathplunderer', 'katana']}
+            selectedProjectId={selectedProjectId}
+            defaultTarget="127.0.0.1"
+            customToolArgs={customToolArgs}
+            onChangeCustomToolArgs={setCustomToolArgs}
+            onOpenHelp={onOpenHelp}
+          />
+
           <div className="flex gap-2">
             <button
+              disabled={!selectedProjectId}
               onClick={async () => {
                 setErr('')
                 try {
@@ -263,7 +313,7 @@ export function NetworkAssessmentPage({
                   setErr((e as Error).message)
                 }
               }}
-              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-700 text-zinc-200"
+              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 disabled:opacity-50 border border-zinc-700 text-zinc-200"
             >
               Validate Input
             </button>
@@ -283,13 +333,15 @@ export function NetworkAssessmentPage({
                     run_wapiti: runWapiti,
                     risk_level: riskLevel,
                     approve_high_risk_intrusive: approveHighRisk,
+                    specific_cve: specificCve.trim(),
+                    custom_tool_args: customToolArgs,
                   })
                   onLaunched()
                 } catch (e) {
                   setErr((e as Error).message)
                 }
               }}
-              disabled={riskLevel === 'high' && !approveHighRisk}
+              disabled={!selectedProjectId || (riskLevel === 'high' && !approveHighRisk)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
             >
               <Play className="w-3.5 h-3.5" /> Start Network Scan
@@ -330,6 +382,7 @@ export function NetworkAssessmentPage({
           )}
           <div className="flex gap-2">
             <button
+              disabled={!selectedProjectId}
               onClick={async () => {
                 setErr('')
                 try {
@@ -338,11 +391,12 @@ export function NetworkAssessmentPage({
                   setErr((e as Error).message)
                 }
               }}
-              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-700 text-zinc-200"
+              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 disabled:opacity-50 border border-zinc-700 text-zinc-200"
             >
               Validate Port List
             </button>
             <button
+              disabled={!selectedProjectId || (riskLevel === 'high' && !approveHighRisk)}
               onClick={async () => {
                 setErr('')
                 try {
@@ -354,13 +408,15 @@ export function NetworkAssessmentPage({
                     run_wapiti: runWapiti,
                     risk_level: riskLevel,
                     approve_high_risk_intrusive: approveHighRisk,
+                    specific_cve: specificCve.trim(),
+                    custom_tool_args: customToolArgs,
                   })
                   onLaunched()
                 } catch (e) {
                   setErr((e as Error).message)
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold text-black"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
             >
               <Play className="w-3.5 h-3.5" /> Start Port Follow-Up
             </button>
@@ -440,17 +496,165 @@ export function NetworkAssessmentPage({
                   checks: selectedChecks,
                   risk_level: riskLevel,
                   approve_high_risk_intrusive: approveHighRisk,
+                  specific_cve: specificCve.trim(),
+                  custom_tool_args: customToolArgs,
                 })
                 onLaunched()
               } catch (e) {
                 setErr((e as Error).message)
               }
             }}
-            disabled={riskLevel === 'high' && !approveHighRisk}
+            disabled={!selectedProjectId || (riskLevel === 'high' && !approveHighRisk)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
           >
             <Play className="w-3.5 h-3.5" /> Run Deep Network Audit
           </button>
+        </div>
+      )}
+
+      {subTab === 'import' && (
+        <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">Import Nmap (<code>-oN</code> / <code>-oX</code> / <code>-oG</code>) or Nessus (<code>.csv</code> / <code>.nessus</code>)</h2>
+              <p className="text-zinc-400">
+                Ingests existing scan results, filters strictly against authorized project scope, imports existing Nessus/Nmap findings, and runs follow-up web, Nuclei, PathPlunderer, Katana &amp; 25+ protocol checks.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#101010] border border-zinc-800 cursor-pointer text-zinc-200">
+              <Upload className="w-3.5 h-3.5 text-cyan-400" /> Upload Scan File
+              <input
+                type="file"
+                accept=".txt,.nmap,.xml,.gnmap,.csv,.nessus"
+                className="hidden"
+                onChange={(e) => readFileText(e.target.files?.[0], setImportRaw)}
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-zinc-400 mb-1">Input Format</label>
+              <select
+                value={importFormat}
+                onChange={(e) => setImportFormat(e.target.value as typeof importFormat)}
+                className="w-full p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100"
+              >
+                <option value="auto">Auto-Detect (Nmap -oN/-oX/-oG or Nessus CSV/XML)</option>
+                <option value="nmap_on">Nmap Normal Output (-oN)</option>
+                <option value="nmap_xml">Nmap XML Output (-oX)</option>
+                <option value="nmap_gnmap">Nmap Grepable (-oG)</option>
+                <option value="nessus_csv">Nessus Export (.csv)</option>
+                <option value="nessus_xml">Nessus v2 XML (.nessus)</option>
+              </select>
+            </div>
+            <div className="md:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-2 pt-4">
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input type="checkbox" checked={importRunNetworkAudit} onChange={(e) => setImportRunNetworkAudit(e.target.checked)} /> Deep Protocol Audit
+              </label>
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input type="checkbox" checked={importRunWebDiscovery} onChange={(e) => setImportRunWebDiscovery(e.target.checked)} /> All-Port Web Detect
+              </label>
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input type="checkbox" checked={importRunNuclei} onChange={(e) => setImportRunNuclei(e.target.checked)} /> Nuclei Follow-up
+              </label>
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input type="checkbox" checked={importRunDirDiscovery} onChange={(e) => setImportRunDirDiscovery(e.target.checked)} /> PathPlunderer (common.txt)
+              </label>
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input type="checkbox" checked={importRunKatana} onChange={(e) => setImportRunKatana(e.target.checked)} /> Katana JS Crawl
+              </label>
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input type="checkbox" checked={importRunWapiti} onChange={(e) => setImportRunWapiti(e.target.checked)} /> Wapiti Safe
+              </label>
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input type="checkbox" checked={importRunServiceEnum} onChange={(e) => setImportRunServiceEnum(e.target.checked)} /> Re-run <code>-sVC</code>
+              </label>
+            </div>
+          </div>
+
+          <textarea
+            rows={7}
+            value={importRaw}
+            onChange={(e) => setImportRaw(e.target.value)}
+            placeholder={'Nmap scan report for 127.0.0.1\nPORT   STATE SERVICE VERSION\n80/tcp open  http    nginx 1.24\n\nOR paste Nessus CSV rows (Host,Protocol,Port,Name,Risk,Synopsis...)'}
+            className="w-full p-3 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+          />
+
+          {importPreview && (
+            <div className="p-3 rounded bg-[#050505] border border-zinc-800 space-y-2">
+              <div className="flex flex-wrap gap-4 text-emerald-400 font-semibold">
+                <span>Detected Format: {importPreview.detected_format}</span>
+                <span>In-Scope Hosts: {importPreview.in_scope_hosts.length}</span>
+                <span>Open Ports: {importPreview.total_open_ports}</span>
+                <span>Pre-Parsed Findings: {importPreview.total_imported_findings}</span>
+              </div>
+              {importPreview.in_scope_hosts.slice(0, 6).map((h) => (
+                <div key={h.host} className="font-mono text-[11px] text-zinc-300">
+                  {h.host} ({h.hostname || 'no-hostname'}) -&gt; ports [{h.ports.map((p) => `${p.port}/${p.protocol}`).join(', ')}] ({h.imported_findings.length} findings)
+                </div>
+              ))}
+              {importPreview.requires_confirmation && (
+                <label className="flex items-center gap-2 text-amber-300">
+                  <input type="checkbox" checked={importConfirmOutScope} onChange={(e) => setImportConfirmOutScope(e.target.checked)} />
+                  Out-of-scope hosts detected ({importPreview.out_of_scope_hosts.map((x) => x.host).join(', ')}). Confirm ignoring out-of-scope hosts.
+                </label>
+              )}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={!selectedProjectId || !importRaw.trim()}
+              onClick={async () => {
+                setErr('')
+                try {
+                  setImportPreview(await api.previewImportedScan({ project_id: selectedProjectId, raw_content: importRaw, format: importFormat }))
+                } catch (e) {
+                  setErr((e as Error).message)
+                }
+              }}
+              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 disabled:opacity-50 border border-zinc-700 text-zinc-200"
+            >
+              Preview &amp; Scope-Validate Import
+            </button>
+            <button
+              type="button"
+              disabled={!selectedProjectId || !importRaw.trim() || (riskLevel === 'high' && !approveHighRisk)}
+              onClick={async () => {
+                setErr('')
+                try {
+                  const res = await api.launchImportedScan({
+                    project_id: selectedProjectId,
+                    raw_content: importRaw,
+                    format: importFormat,
+                    confirm_ignore_out_of_scope: importConfirmOutScope,
+                    run_service_enum: importRunServiceEnum,
+                    run_network_audit: importRunNetworkAudit,
+                    run_web_discovery: importRunWebDiscovery,
+                    run_dir_discovery: importRunDirDiscovery,
+                    run_nuclei: importRunNuclei,
+                    run_katana: importRunKatana,
+                    run_wapiti: importRunWapiti,
+                    risk_level: riskLevel,
+                    approve_high_risk_intrusive: approveHighRisk,
+                    specific_cve: specificCve.trim(),
+                    custom_tool_args: customToolArgs,
+                  })
+                  const impHosts = res.parsed_summary?.in_scope_hosts?.length ?? 0
+                  const impFindings = res.parsed_summary?.total_imported_findings ?? 0
+                  setStatusMsg(`Imported ${impHosts} host(s), ${impFindings} finding(s), and launched follow-up assessment.`)
+                  onLaunched()
+                } catch (e) {
+                  setErr((e as Error).message)
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
+            >
+              <Play className="w-3.5 h-3.5" /> Import &amp; Run Follow-Up Assessment
+            </button>
+          </div>
         </div>
       )}
 

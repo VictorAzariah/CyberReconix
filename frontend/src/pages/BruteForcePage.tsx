@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, HelpCircle, Lock, Play } from 'lucide-react'
 import { api } from '../api/client'
-import { CommandPreviewPanel, ProjectProfileToolbar } from '../components/AssessmentWidgets'
+import { CommandPreviewPanel, NoProjectBanner, ProjectProfileToolbar, ToolPresetOverrideBox } from '../components/AssessmentWidgets'
 import { TaskStatusBadge } from '../components/Badges'
 import type { ScanTask } from '../types'
 
@@ -24,6 +24,7 @@ export function BruteForcePage({
   const [bfRate, setBfRate] = useState(2)
   const [bfConcurrency, setBfConcurrency] = useState(2)
   const [bfApproval, setBfApproval] = useState(false)
+  const [customToolArgs, setCustomToolArgs] = useState<Record<string, string>>({})
   const [history, setHistory] = useState<ScanTask[]>([])
   const [err, setErr] = useState('')
 
@@ -60,11 +61,13 @@ export function BruteForcePage({
       <div className="p-3.5 rounded-lg border border-amber-700/70 bg-amber-950/30 text-amber-200 flex items-start gap-2.5 text-xs">
         <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
         <div>
-          <strong>Safety &amp; Authorization Guardrail:</strong> Automated credential brute-forcing (Hydra, Medusa, credential stuffing, and XML-RPC password attacks) is strictly disabled by CyberReconix safety policy. Only directory discovery starts automatically; Subdomain wordlist, XML-RPC exposure, and authentication transport posture require explicit operator approval below.
+          <strong>Safety &amp; Authorization Guardrail:</strong> Automated credential brute-forcing (Hydra, Medusa, credential stuffing, and XML-RPC password attacks) is strictly disabled by FlawHawk safety policy. Only directory discovery starts automatically; Subdomain wordlist, XML-RPC exposure, and authentication transport posture require explicit operator approval below.
         </div>
       </div>
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
+
+      <NoProjectBanner selectedProjectId={selectedProjectId} />
 
       <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -113,8 +116,12 @@ export function BruteForcePage({
             </select>
           </div>
           <div>
-            <label className="block text-zinc-400 mb-1">Bundled Wordlist</label>
-            <input value={bfWordlist} onChange={(e) => setBfWordlist(e.target.value)} className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+            <label className="block text-zinc-400 mb-1">Bundled Wordlist (<code>common.txt</code> or <code>routes.kite</code>)</label>
+            <div className="flex gap-1.5">
+              <input value={bfWordlist} onChange={(e) => setBfWordlist(e.target.value)} className="flex-1 p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
+              <button type="button" onClick={() => setBfWordlist('common.txt')} className="px-2 py-1 rounded bg-[#101010] border border-zinc-800 text-[10px] text-zinc-300">common.txt</button>
+              <button type="button" onClick={() => setBfWordlist('routes.kite')} className="px-2 py-1 rounded bg-[#101010] border border-zinc-800 text-[10px] text-cyan-300">routes.kite</button>
+            </div>
           </div>
         </div>
 
@@ -136,7 +143,17 @@ export function BruteForcePage({
           </label>
         )}
 
+        <ToolPresetOverrideBox
+          tools={['pathplunderer', 'kiterunner', 'gobuster', 'feroxbuster']}
+          selectedProjectId={selectedProjectId}
+          defaultTarget={bfTarget || 'http://127.0.0.1:8080'}
+          customToolArgs={customToolArgs}
+          onChangeCustomToolArgs={setCustomToolArgs}
+          onOpenHelp={onOpenHelp}
+        />
+
         <button
+          disabled={!selectedProjectId}
           onClick={async () => {
             setErr('')
             try {
@@ -149,6 +166,7 @@ export function BruteForcePage({
                 rate_limit_rps: bfRate,
                 concurrency: bfConcurrency,
                 explicit_approval: bfApproval,
+                custom_tool_args: customToolArgs,
               })
               await loadHistory()
               onLaunched()
@@ -156,7 +174,7 @@ export function BruteForcePage({
               setErr((e as Error).message)
             }
           }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-amber-500 hover:bg-amber-400 font-semibold text-black"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 font-semibold text-black"
         >
           <Play className="w-3.5 h-3.5" /> Execute Content Discovery / Posture Job
         </button>

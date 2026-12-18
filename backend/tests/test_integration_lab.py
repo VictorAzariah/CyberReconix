@@ -63,7 +63,7 @@ class _LabHandler(BaseHTTPRequestHandler):
                 self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            self.wfile.write(b"<html><body><h1>CyberReconix Local Lab</h1></body></html>")
+            self.wfile.write(b"<html><body><h1>FlawHawk Local Lab</h1></body></html>")
             return
         self.send_response(404)
         self.end_headers()
@@ -106,7 +106,7 @@ def test_end_to_end_local_lab_mode3_mode2_reports_and_failures(isolated_containe
                 "default_scan_profile": "conservative",
                 "custom_wordlist_path": "",
                 "tool_paths": {},
-                "report_organization": "CyberReconix Lab QA",
+                "report_organization": "FlawHawk Lab QA",
                 "github_repo": "",
             },
         )

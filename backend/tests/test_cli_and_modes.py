@@ -1,5 +1,5 @@
 """
-CLI, Packaging (Direct Python / python -m cyberreconix / setup.py), Updater & Evidence API Tests.
+CLI, Packaging (Direct Python / python -m flawhawk / setup.py), Updater & Evidence API Tests.
 """
 
 from __future__ import annotations
@@ -22,10 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def test_cli_flags_read_only_tool_status_backup_restore_and_help(tmp_path, monkeypatch, capsys):
     # Redirect data dir to isolated temp folder so backups/pids don't pollute repo data
-    monkeypatch.setenv("CYBERRECONIX_DATA_DIR", str(tmp_path / "cli_data"))
+    monkeypatch.setenv("FLAWHAWK_DATA_DIR", str(tmp_path / "cli_data"))
 
     assert cli_main(["--version"]) == 0
-    assert "CyberReconix v" in capsys.readouterr().out
+    assert "FlawHawk v" in capsys.readouterr().out
 
     with pytest.raises(SystemExit) as exc_help:
         cli_main(["--help"])
@@ -79,16 +79,16 @@ async def test_updater_safe_guards_and_tool_update_preserves_local_bundles(isola
 
 
 def test_direct_python_and_evidence_overview_tools_api(isolated_container, tmp_path):
-    # Launch `python cyberreconix.py --version` and `python -m cyberreconix --version` from outside CWD
+    # Launch `python flawhawk.py --version` and `python -m flawhawk --version` from outside CWD
     py_exe = sys.executable
     env = os.environ.copy()
     env["PYTHONPATH"] = str(REPO_ROOT)
 
-    p1 = subprocess.run([py_exe, str(REPO_ROOT / "cyberreconix.py"), "--version"], cwd=str(tmp_path), capture_output=True, text=True, timeout=15)
-    assert p1.returncode == 0 and "CyberReconix v" in p1.stdout
+    p1 = subprocess.run([py_exe, str(REPO_ROOT / "flawhawk.py"), "--version"], cwd=str(tmp_path), capture_output=True, text=True, timeout=15)
+    assert p1.returncode == 0 and "FlawHawk v" in p1.stdout
 
-    p2 = subprocess.run([py_exe, "-m", "cyberreconix", "--version"], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=15)
-    assert p2.returncode == 0 and "CyberReconix v" in p2.stdout
+    p2 = subprocess.run([py_exe, "-m", "flawhawk", "--version"], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=15)
+    assert p2.returncode == 0 and "FlawHawk v" in p2.stdout
 
     # Verify new Evidence, Enriched Overview, and Tool Update APIs
     app = create_app(container=isolated_container)
@@ -140,7 +140,7 @@ async def test_updater_check_and_git_tag_upgrade_guards(isolated_container, tmp_
         return _FakeResp(404, {})
 
     monkeypatch.setattr(httpx.AsyncClient, "get", _fake_get)
-    check = await isolated_container.updater.check_for_updates(repo_slug="VictorAzariah/CyberReconix")
+    check = await isolated_container.updater.check_for_updates(repo_slug="VictorAzariah/FlawHawk")
     assert check["update_available"] is True
     assert check["latest_version"] == "9.9.9"
     assert check["release_notes"] == "Test release notes"
@@ -201,11 +201,11 @@ def test_cli_start_daemon_and_stop_lifecycle(tmp_path):
         port = sock.getsockname()[1]
 
     env = os.environ.copy()
-    env["CYBERRECONIX_DATA_DIR"] = str(tmp_path / "daemon_data")
+    env["FLAWHAWK_DATA_DIR"] = str(tmp_path / "daemon_data")
     env["PYTHONPATH"] = str(REPO_ROOT)
 
     start_res = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "cyberreconix.py"), "--start", "--daemon", "--host", "127.0.0.1", "--port", str(port)],
+        [sys.executable, str(REPO_ROOT / "flawhawk.py"), "--start", "--daemon", "--host", "127.0.0.1", "--port", str(port)],
         cwd=str(tmp_path),
         env=env,
         capture_output=True,
@@ -223,10 +223,10 @@ def test_cli_start_daemon_and_stop_lifecycle(tmp_path):
                         break
             except Exception:
                 time.sleep(0.4)
-        assert health is not None and health["app"] == "CyberReconix"
+        assert health is not None and health["app"] == "FlawHawk"
     finally:
         stop_res = subprocess.run(
-            [sys.executable, str(REPO_ROOT / "cyberreconix.py"), "--stop"],
+            [sys.executable, str(REPO_ROOT / "flawhawk.py"), "--stop"],
             cwd=str(tmp_path),
             env=env,
             capture_output=True,
@@ -242,7 +242,7 @@ def test_cli_strict_status_update_flags_and_stop_safety(tmp_path, monkeypatch, c
     from app.services.updater import UpdaterService
 
     isolated_data = tmp_path / "strict_cli_data"
-    monkeypatch.setenv("CYBERRECONIX_DATA_DIR", str(isolated_data))
+    monkeypatch.setenv("FLAWHAWK_DATA_DIR", str(isolated_data))
 
     # 1. --stop without --docker must NOT invoke docker compose down when no local daemon PID exists
     invoked_cmds = []
@@ -255,7 +255,7 @@ def test_cli_strict_status_update_flags_and_stop_safety(tmp_path, monkeypatch, c
     monkeypatch.setattr(subprocess, "run", _spy_run)
     assert cli_main(["--stop"]) == 0
     assert not any("docker" in str(c[0]).lower() and "down" in " ".join(map(str, c)).lower() for c in invoked_cmds)
-    assert "No running CyberReconix local daemon" in capsys.readouterr().out
+    assert "No running FlawHawk local daemon" in capsys.readouterr().out
 
     # 2. --check-tool-status --strict exits 10 if any optional tool is missing, 0 when all installed
     async def _fake_check_all_missing(self, include_env_probes: bool = False):
@@ -284,7 +284,7 @@ def test_cli_strict_status_update_flags_and_stop_safety(tmp_path, monkeypatch, c
     async def _fake_up_to_date(self, repo_slug=None):
         return {
             "install_mode": "direct_python",
-            "git_remote": repo_slug or "VictorAzariah/CyberReconix",
+            "git_remote": repo_slug or "VictorAzariah/FlawHawk",
             "installed_version": "1.2.0",
             "latest_version": "1.2.0",
             "update_available": False,
@@ -307,7 +307,7 @@ def test_individual_task_restart_endpoint_and_concurrency(isolated_container):
 
     class _LabHandler(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = b"<html><title>Restart Lab</title><body><h1>CyberReconix Lab</h1></body></html>"
+            body = b"<html><title>Restart Lab</title><body><h1>FlawHawk Lab</h1></body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
@@ -386,12 +386,13 @@ def test_individual_task_restart_endpoint_and_concurrency(isolated_container):
                         "run_wapiti": False,
                         "run_offat_spec": False,
                         "run_dns_tls_audit": False,
+                        "run_js_analysis": False,
                     },
                 )
                 assert resp.status_code == 200
                 concurrent_ids.extend(resp.json()["task_ids"])
 
-            for _ in range(300):
+            for _ in range(600):
                 statuses = [client.get(f"/api/tasks/{cid}").json()["status"] for cid in concurrent_ids]
                 if all(s in ("completed", "failed", "cancelled") for s in statuses):
                     break

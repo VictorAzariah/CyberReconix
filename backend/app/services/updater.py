@@ -1,6 +1,6 @@
 """
-CyberReconix Application Update, Backup & Rollback Manager.
-Supports Docker, Direct Python (`cyberreconix.py` / `-m cyberreconix`), and `setup.py`/`pip` installs:
+FlawHawk Application Update, Backup & Rollback Manager.
+Supports Docker, Direct Python (`flawhawk.py` / `-m flawhawk`), and `setup.py`/`pip` installs:
 - Detects current version, install mode, and Git remote origin
 - Checks tagged stable GitHub releases (never exposes tokens in logs, never silently downgrades)
 - Warns and aborts before blindly overwriting local uncommitted Git modifications
@@ -252,7 +252,7 @@ class UpdaterService:
         break_system_packages: bool = False,
     ) -> Dict[str, Any]:
         """
-        Safely upgrade CyberReconix across Direct Python, setup.py/pip, or Docker Compose modes:
+        Safely upgrade FlawHawk across Direct Python, setup.py/pip, or Docker Compose modes:
         - Preserves config, DB, screenshots, evidence, and reports via SHA-256 backup
         - Refuses blind overwrite over uncommitted local changes
         - Rebuilds Docker services without deleting persistent volumes when docker=True
@@ -385,7 +385,7 @@ class UpdaterService:
             return {"updated": False, "backup": backup, "rolled_back": True, "error": redact_secrets(str(exc))}
 
     def _effective_data_dirs(self) -> Tuple[Path, Path]:
-        custom_data = os.environ.get("CYBERRECONIX_DATA_DIR")
+        custom_data = os.environ.get("FLAWHAWK_DATA_DIR")
         if custom_data:
             data_dir = Path(custom_data).resolve()
             backups_dir = data_dir / "backups"
@@ -399,11 +399,11 @@ class UpdaterService:
         """Create a SHA-256 verified zip archive of runtime data outside replaceable app code."""
         data_dir, backups_dir = self._effective_data_dirs()
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_file = backups_dir / f"cyberreconix_{label}_{stamp}.zip"
+        backup_file = backups_dir / f"flawhawk_{label}_{stamp}.zip"
 
         with zipfile.ZipFile(backup_file, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for item in data_dir.rglob("*"):
-                if item.is_file() and backups_dir not in item.parents and item.name != "cyberreconix.pid":
+                if item.is_file() and backups_dir not in item.parents and item.name != "flawhawk.pid":
                     zf.write(item, item.relative_to(data_dir))
 
         digest = hashlib.sha256(backup_file.read_bytes()).hexdigest()

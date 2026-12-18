@@ -1,5 +1,5 @@
 """
-Comprehensive Test Matrix for CyberReconix Advanced Tool Integration:
+Comprehensive Test Matrix for FlawHawk Advanced Tool Integration:
 - Tool Help & Documentation (`GET /api/tools/help`, `/api/tools/{tool}/help`, subcommands, cache, refresh, missing-tool docs)
 - Tool Registry, Clean Version Extraction & Tool Manager Toggles
 - Burp Suite Enable/Disable, Connection Test, Dedicated Proxy Routing (HTTP forwarding), REST Issue Correlation & Deduplication
@@ -187,9 +187,9 @@ def test_tool_help_catalog_cache_refresh_subcommands_and_toggle(test_app):
     cat = client.get("/api/tools/help")
     assert cat.status_code == 200
     items = cat.json()["tools"]
-    assert len(items) == len(TOOL_REGISTRY) == 41
+    assert len(items) == len(TOOL_REGISTRY) == 44
     names = {i["name"] for i in items}
-    assert {"nmap", "nuclei", "katana", "wapiti", "offat", "httpx", "whatweb", "nikto", "testssl", "sslscan", "ssh_audit", "burpsuite"} <= names
+    assert {"nmap", "nuclei", "katana", "wapiti", "offat", "httpx", "whatweb", "nikto", "testssl", "sslscan", "ssh_audit", "burpsuite", "schemathesis", "pynt", "gcloud"} <= names
 
     # Local bundled modules must retrieve genuine Python CLI help without executing scans
     h_pp = client.get("/api/tools/pathplunderer/help?refresh=true")
@@ -824,7 +824,7 @@ def test_all_port_web_detection_table_verify_web_and_report_export(isolated_cont
                     "default_scan_profile": "conservative",
                     "custom_wordlist_path": "",
                     "tool_paths": {},
-                    "report_organization": "CyberReconix Lab QA",
+                    "report_organization": "FlawHawk Lab QA",
                     "github_repo": "",
                 },
             )

@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from app.adapters.base import ExecutionResult, UnsafeArgumentError, probe_version, run_managed_subprocess
 from app.config import EXCLUDED_NUCLEI_TAGS, SAFE_NUCLEI_TAGS, find_executable
-from app.core.risk_profiles import ALWAYS_FORBIDDEN_NUCLEI_TAGS, get_risk_profile
+from app.core.risk_profiles import ALWAYS_FORBIDDEN_NUCLEI_TAGS, get_risk_profile, validate_cve_ids
 from app.core.task_engine import TaskContext
 
 FORBIDDEN_NUCLEI_TAGS = {"dos", "fuzz", "intrusive", "exploit", "bruteforce", "brute-force", "sqli", "rce", "xss"}
@@ -150,6 +150,41 @@ def parse_nuclei_jsonl(raw_output: str) -> List[NucleiFindingRecord]:
     return findings
 
 
+def build_specific_cve_command(
+    nuclei_bin: str,
+    target: str,
+    cve_ids: str | List[str],
+    *,
+    rate_limit_rps: float = 5.0,
+) -> List[str]:
+    """Construct targeted non-DoS Nuclei command for validated CVE IDs (`-id CVE-...`)."""
+    cves = validate_cve_ids(cve_ids if isinstance(cve_ids, str) else ",".join(cve_ids))
+    if not cves:
+        raise ValueError("No valid CVE identifier supplied.")
+    safe_rps = max(1, min(int(round(rate_limit_rps)), 10))
+    return [
+        nuclei_bin,
+        "-u",
+        target,
+        "-id",
+        ",".join(cves),
+        "-etags",
+        "dos,fuzz,bruteforce,brute-force",
+        "-rl",
+        str(safe_rps),
+        "-c",
+        "2",
+        "-timeout",
+        "6",
+        "-retries",
+        "1",
+        "-duc",
+        "-jsonl",
+        "-silent",
+        "-nc",
+    ]
+
+
 class NucleiAdapter:
     """Optional external Nuclei adapter with conservative defaults."""
 
@@ -172,28 +207,61 @@ class NucleiAdapter:
         rate_limit_rps: Optional[float] = None,
         risk_level: str = "low",
         timeout_sec: float = 300.0,
+        extra_args: Optional[List[str]] = None,
     ) -> tuple[ExecutionResult, List[NucleiFindingRecord]]:
         if not self.binary:
             raise FileNotFoundError("Nuclei binary is not installed on this host.")
         ver = await self.get_version()
         if not find_nuclei_templates():
-            from app.core.database import utcnow_iso
-            now = utcnow_iso()
             return (
                 ExecutionResult(
                     command=[self.binary, "-u", target_url, "-duc"],
-                    cwd=".",
+                    command_str=f"{self.binary} -u {target_url} -duc",
+                    working_directory=".",
                     tool_version=ver,
                     exit_code=0,
                     stdout="",
                     stderr="Nuclei templates not installed locally (~/nuclei-templates); skipping template download during scan.",
-                    started_at=now,
-                    finished_at=now,
-                    duration_sec=0.0,
                 ),
                 [],
             )
-        args = build_safe_nuclei_command(self.binary, target_url, rate_limit_rps=rate_limit_rps, risk_level=risk_level)
-        with tempfile.TemporaryDirectory(prefix="cyberreconix_nuclei_") as tmpdir:
+        args = build_safe_nuclei_command(
+            self.binary, target_url, rate_limit_rps=rate_limit_rps, risk_level=risk_level, extra_args=extra_args
+        )
+        with tempfile.TemporaryDirectory(prefix="flawhawk_nuclei_") as tmpdir:
+            res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
+        return res, parse_nuclei_jsonl(res.stdout)
+
+    async def scan_specific_cve(
+        self,
+        ctx: Optional[TaskContext],
+        target: str,
+        cve_ids_raw: str,
+        *,
+        rate_limit_rps: float = 5.0,
+        timeout_sec: float = 240.0,
+    ) -> tuple[ExecutionResult, List[NucleiFindingRecord]]:
+        """Execute targeted non-DoS Nuclei template check (`-id CVE-...`) for user-specified CVE(s)."""
+        cves = validate_cve_ids(cve_ids_raw)
+        if not cves:
+            raise ValueError("No valid CVE identifier supplied.")
+        if not self.binary:
+            raise FileNotFoundError("Nuclei binary is not installed on this host.")
+        ver = await self.get_version()
+        args = build_specific_cve_command(self.binary, target, cves, rate_limit_rps=rate_limit_rps)
+        if not find_nuclei_templates():
+            return (
+                ExecutionResult(
+                    command=args,
+                    command_str=" ".join(args),
+                    working_directory=".",
+                    tool_version=ver,
+                    exit_code=0,
+                    stdout="",
+                    stderr="Nuclei templates not installed locally (~/nuclei-templates); cannot test specific CVE offline.",
+                ),
+                [],
+            )
+        with tempfile.TemporaryDirectory(prefix="flawhawk_nuclei_cve_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
         return res, parse_nuclei_jsonl(res.stdout)

@@ -1,13 +1,13 @@
 # Third-Party Licenses and Attribution (`v2.0.0`)
 
-CyberReconix is original software licensed under the [MIT License](LICENSE).
+FlawHawk is original software licensed under the [MIT License](LICENSE).
 
 ## Bundled Internal Modules
 
 1. **PathPlunderer v4.3** (`backend/vendor/pathplunderer/`)
    - Author: Victor Azariah (`https://github.com/VictorAzariah/PathPlunderer`)
    - License: **Apache License 2.0** (full text preserved in `backend/vendor/pathplunderer/LICENSE`)
-   - Integration: Full updated module tree including `modes/fuzz.py`, `modes/xmlrpc.py`, and **74** wordlists under `wordlists/pathplunderer/` (`common.txt`, API specs, subdomain lists). CyberReconix executes strictly rate-limited directory/subdomain/vhost discovery and approval-gated XML-RPC posture verification by default.
+   - Integration: Full updated module tree including `modes/fuzz.py`, `modes/xmlrpc.py`, and **74** wordlists under `wordlists/pathplunderer/` (`common.txt`, API specs, subdomain lists). FlawHawk executes strictly rate-limited directory/subdomain/vhost discovery and approval-gated XML-RPC posture verification by default.
 
 2. **EndpointGalaxy v4.3.0** (`backend/vendor/endpointgalaxy/`)
    - Author: Victor Azariah & EndpointGalaxy Contributors (`https://github.com/VictorAzariah/EndpointGalaxy`)

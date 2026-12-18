@@ -1,4 +1,4 @@
-"""FastAPI entry point for CyberReconix (strictly bound to 127.0.0.1 by default)."""
+"""FastAPI entry point for FlawHawk (strictly bound to 127.0.0.1 by default)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Optional
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import assets, burp, findings, projects, scans
@@ -71,22 +71,35 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
     app.include_router(ai_router)
     app.include_router(settings_router)
 
-    if FRONTEND_DIST_DIR.is_dir():
-        assets_dir = FRONTEND_DIST_DIR / "assets"
-        if assets_dir.is_dir():
-            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+    if (FRONTEND_DIST_DIR / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")), name="frontend-assets")
 
-        @app.get("/{full_path:path}", include_in_schema=False)
-        async def serve_spa(full_path: str, request: Request):
-            if full_path.startswith("api/"):
-                return JSONResponse(status_code=404, content={"detail": "Not found"})
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str, request: Request):
+        if full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if FRONTEND_DIST_DIR.is_dir():
             candidate = (FRONTEND_DIST_DIR / full_path).resolve()
             if full_path and FRONTEND_DIST_DIR.resolve() in candidate.parents and candidate.is_file():
                 return FileResponse(str(candidate))
             index_file = FRONTEND_DIST_DIR / "index.html"
             if index_file.is_file():
                 return FileResponse(str(index_file))
-            return JSONResponse(status_code=404, content={"detail": "Frontend build not found."})
+        return HTMLResponse(
+            status_code=200,
+            content=(
+                "<html><body style='background:#000;color:#e4e4e7;font-family:sans-serif;padding:2rem'>"
+                "<h1>FlawHawk API Running</h1>"
+                "<p>Tagline: Find the Flaw. Prove the Risk.</p>"
+                "<p>Frontend bundle was not found at <code>"
+                + str(FRONTEND_DIST_DIR)
+                + "</code>. Build it with <code>cd frontend &amp;&amp; npm install &amp;&amp; npm run build</code> "
+                "or open the Docker frontend on <a style='color:#22d3ee' href='http://127.0.0.1:3000'>http://127.0.0.1:3000</a>.</p>"
+                "<p>API Health: <a style='color:#22d3ee' href='/api/health'>/api/health</a> | "
+                "OpenAPI Docs: <a style='color:#22d3ee' href='/docs'>/docs</a></p>"
+                "</body></html>"
+            ),
+        )
 
     return app
 

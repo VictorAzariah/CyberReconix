@@ -1,21 +1,21 @@
 # Update, Backup & Restore Guide (`v2.0.0`)
 
-## Application Self-Update (`cyberreconix --update`)
+## Application Self-Update (`flawhawk --update`)
 
-Check and apply CyberReconix releases across Docker, Direct Python, or `pip` / `setup.py` installations:
+Check and apply FlawHawk releases across Docker, Direct Python, or `pip` / `setup.py` installations:
 
 ```powershell
 # Interactive check & confirmation prompt
-cyberreconix --update
+flawhawk --update
 
 # Non-interactive confirmation after reviewing release notes
-cyberreconix --update --yes
+flawhawk --update --yes
 
 # Docker Compose deployment upgrade (preserves volumes)
-cyberreconix --update --docker --yes
+flawhawk --update --docker --yes
 
 # Opt-in flag when updating non-venv system Python on PEP 668 Linux hosts
-cyberreconix --update --yes --break-system-packages
+flawhawk --update --yes --break-system-packages
 ```
 
 ### Safety & Rollback Pipeline
@@ -27,14 +27,14 @@ cyberreconix --update --yes --break-system-packages
 5. Creates a SHA-256 verified ZIP archive (`pre_upgrade`) under `<data_dir>/backups` preserving DB records, settings, evidence artifacts, screenshots, and reports.
 6. Updates dependencies / rebuilds affected Docker images (`docker compose up -d --build`) without deleting persistent volumes, runs additive migrations (`init_schema()`), and rolls back automatically on failure.
 
-## Security Tool Updates (`cyberreconix --update-tools`)
+## Security Tool Updates (`flawhawk --update-tools`)
 
 Update external security binaries independently without overwriting bundled local `PathPlunderer v4.3` or `EndpointGalaxy v4.3.0`:
 
 ```powershell
-cyberreconix --update-tools
-cyberreconix --update-tools --tools trivy,nmap --yes
-cyberreconix --update-tools --docker --yes
+flawhawk --update-tools
+flawhawk --update-tools --tools trivy,nmap --yes
+flawhawk --update-tools --docker --yes
 ```
 
 - Uses official upstream installers (`apt-get`, `winget`, `pip`, checksum-verified GitHub releases).
@@ -43,10 +43,10 @@ cyberreconix --update-tools --docker --yes
 ## Backup & Restore Scan History
 
 ```powershell
-cyberreconix --backup --label weekly_backup
-cyberreconix --restore cyberreconix_weekly_backup_20261214_120000.zip --yes
+flawhawk --backup --label weekly_backup
+flawhawk --restore flawhawk_weekly_backup_20261214_120000.zip --yes
 
 # Docker PostgreSQL logical dump & restore
-docker exec cyberreconix-postgres pg_dump -U cyberreconix cyberreconix > cyberreconix_pg_backup.sql
-Get-Content cyberreconix_pg_backup.sql | docker exec -i cyberreconix-postgres psql -U cyberreconix cyberreconix
+docker exec flawhawk-postgres pg_dump -U flawhawk flawhawk > flawhawk_pg_backup.sql
+Get-Content flawhawk_pg_backup.sql | docker exec -i flawhawk-postgres psql -U flawhawk flawhawk
 ```

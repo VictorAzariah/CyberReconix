@@ -8,7 +8,10 @@ import type {
   DockerStatus,
   EvidenceData,
   Finding,
+  GCloudConfig,
+  GCloudStatus,
   GlobalSettings,
+  ImportScanPreview,
   OverviewData,
   Project,
   RiskPlanSummary,
@@ -17,6 +20,7 @@ import type {
   ScheduledScan,
   ScopePolicy,
   ToolHelpResponse,
+  ToolPresetItem,
   ToolsSummary,
 } from '../types'
 
@@ -62,6 +66,13 @@ export const api = {
     request<Record<string, unknown>>('/api/validate/ports', { method: 'POST', body: JSON.stringify({ project_id, raw_input }) }),
   validateUrls: (project_id: string, raw_input: string) =>
     request<Record<string, unknown>>('/api/validate/urls', { method: 'POST', body: JSON.stringify({ project_id, raw_input }) }),
+  previewImportedScan: (body: { project_id: string; raw_content: string; format?: string }) =>
+    request<ImportScanPreview>('/api/scans/import/preview', { method: 'POST', body: JSON.stringify(body) }),
+  launchImportedScan: (body: Record<string, unknown>) =>
+    request<{ run_id: string; task_ids: string[]; parsed_summary: ImportScanPreview }>('/api/scans/import/launch', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   launchMode1: (body: Record<string, unknown>) =>
     request<{ run_id: string; task_ids: string[] }>('/api/scans/mode1', { method: 'POST', body: JSON.stringify(body) }),
@@ -180,10 +191,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ tools, docker }),
     }),
-  previewCommand: (body: { tool: string; project_id?: string; target: string; options: Record<string, unknown> }) =>
+  getToolPresets: () => request<{ presets: Record<string, ToolPresetItem[]> }>('/api/tools/presets'),
+  previewCommand: (body: { tool: string; project_id?: string; target: string; preset?: string; custom_args?: string; options?: Record<string, unknown> }) =>
     request<{ tool: string; argv: string[]; command_preview: string; safety_enforced: boolean }>('/api/tools/preview-command', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ options: {}, ...body }),
     }),
 
   getDockerStatus: () => request<DockerStatus>('/api/docker/status'),
@@ -276,4 +288,19 @@ export const api = {
   setWpscanKey: (api_key: string) => request<{ configured: boolean; key_preview: string }>('/api/tools/wpscan/key', { method: 'PUT', body: JSON.stringify({ api_key }) }),
   deleteWpscanKey: () => request<{ configured: boolean }>('/api/tools/wpscan/key', { method: 'DELETE' }),
   testWpscanKey: () => request<{ configured: boolean; key_preview: string; valid?: boolean; error?: string }>('/api/tools/wpscan/key/test', { method: 'POST' }),
+
+  getGCloudStatus: () => request<GCloudStatus>('/api/integrations/gcloud/status'),
+  updateGCloudConfig: (body: { enabled: boolean; bucket_uri: string; prefix: string; gcp_project: string }) =>
+    request<GCloudConfig>('/api/integrations/gcloud/config', { method: 'PUT', body: JSON.stringify(body) }),
+  exportGCloud: (body: { project_id: string; format: 'html' | 'docx' | 'pdf' | 'json'; bucket_uri?: string; run_id?: string; module?: string }) =>
+    request<{ uploaded: boolean; destination_uri: string; command: string }>('/api/integrations/gcloud/export', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listGCloudObjects: (bucketUri = '') =>
+    request<{ installed: boolean; uri?: string; objects: string[]; error?: string }>(`/api/integrations/gcloud/objects?bucket_uri=${encodeURIComponent(bucketUri)}`),
+  fetchGCloudObject: (gsUri: string) =>
+    request<{ downloaded: boolean; source_uri: string; local_path: string; filename: string }>(`/api/integrations/gcloud/fetch?gs_uri=${encodeURIComponent(gsUri)}`, {
+      method: 'POST',
+    }),
 }

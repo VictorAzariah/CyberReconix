@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.1.0 (2026-12-18)
+
+### Rebrand, Architecture, Integrations & Bug Fixes
+- **FlawHawk Rebrand & Brand Assets**: Renamed local project root, CLI (`flawhawk`), package (`flawhawk/__init__.py`), Docker Compose services (`flawhawk-*`), UI branding (`FLAWHAWK` / `AUTOMATED VULNERABILITY ASSESSMENT` / `Find the Flaw. Prove the Risk.`), minimal perched-hawk SVG emblem, favicon, HTML report branding, and colorful CLI ASCII art banner.
+- **Built-In Docker Ollama & `qwen3.5:2b` Auto-Provisioning**: Removed the `--profile ai` barrier from `docker-compose.yml`, mapped `flawhawk-ollama` cleanly to `127.0.0.1:11435` (avoiding collision with host Ollama on `11434`), added `ollama-init` to pre-pull `qwen3.5:2b` into `ollama_data`, and updated `AIService` to prefer internal `http://ollama:11434` / `127.0.0.1:11435` automatically.
+- **Nmap & Nessus Import Follow-Up (`POST /api/scans/import/{preview,launch}`)**: Added `import_parsers.py` and **Import Nmap / Nessus** sub-tab supporting Nmap (`-oN`, `-oX`, `-oG`) and Nessus (`.csv`, `.nessus` XML) with scope validation, finding ingestion, non-standard web detection, and follow-up scanning.
+- **Specific CVE Testing & Ready-Made Command Presets**: Added `validate_cve_ids`, `NucleiAdapter.scan_specific_cve` (`-id CVE-...`), optional Specific CVE controls across Network Assessment modes, `GET /api/tools/presets` (`Light`, `Normal`, `Aggressive`, `--wayback`, `cve_lookup`), and `ToolPresetOverrideBox`.
+- **Expanded API & Cloud Ecosystem**: Bundled `wordlists/kiterunner/routes.kite` and `routes-small.kite` (**76 total wordlists**), added SHA-256 verified Kiterunner `v1.0.2` binary installation in Docker/WSL, `SchemathesisAdapter`, `PyntAdapter` (`pyntcli` isolated in `.venv_pynt` / `.venv_pynt_wsl` / `/opt/pynt-venv` due to its `requests==2.31.0` pin), `Arjun`, and opt-in `GCloudSyncService` (`gcloud storage` export/fetch under Reports), bringing total tracked tools to **44**.
+- **Bug Fixes**:
+  - Fixed HTTP `500` PostgreSQL/foreign-key errors on empty/missing `project_id` across scan endpoints (now cleanly returns HTTP `400` via `_require_valid_project`).
+  - Always report open TCP Telnet listeners (`CWE-319`) even when silent/bannerless (`probe_telnet_banner` + `NetworkAssessor`).
+  - Fixed `setup.py install` web UI `404` (`FlawHawkBuildPy` + clean root fallback) and fixed Windows CP1252 `UnicodeEncodeError` in bundled PathPlunderer directory scanning (`path_discovery.py` UTF-8 capture).
+
 ## v2.0.0 (2026-12-14)
 
 ### Major Feature Expansion & Architecture Upgrade

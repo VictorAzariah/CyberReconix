@@ -1,5 +1,5 @@
 """
-Authentication & Credential Security Posture Assessment Service for CyberReconix.
+Authentication & Credential Security Posture Assessment Service for FlawHawk.
 
 Safety policy:
 - Automated password brute-forcing / credential guessing (Hydra, Medusa, authentication spraying,
@@ -34,7 +34,7 @@ class AuthPostureService:
             "hydra_medusa_execution_supported": False,
             "policy_notice": (
                 "Automated password brute-forcing (Hydra, Medusa, and XML-RPC credential guessing) "
-                "is disabled by CyberReconix safety policy. Only non-intrusive authentication configuration "
+                "is disabled by FlawHawk safety policy. Only non-intrusive authentication configuration "
                 "and XML-RPC endpoint posture checks are permitted."
             ),
             "performed_credential_tests": 0,

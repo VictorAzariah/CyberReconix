@@ -1,4 +1,4 @@
-# Contributing to CyberReconix
+# Contributing to FlawHawk
 
 Contributions that strengthen defensive assessment accuracy, cross-platform stability, UI clarity, or test coverage are welcome.
 

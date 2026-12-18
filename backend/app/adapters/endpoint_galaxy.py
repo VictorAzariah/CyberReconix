@@ -80,7 +80,7 @@ class EndpointGalaxyAdapter:
         from endpointgalaxy.engine import execute_scan
         from endpointgalaxy.utils import DiagnosticLogger
 
-        with tempfile.TemporaryDirectory(prefix="cyberreconix_eg_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="flawhawk_eg_") as tmpdir:
             out_dir = Path(tmpdir) / "eg_out"
             args = SimpleNamespace(
                 mode=mode if mode in ("subdomains", "endpoints", "both") else "subdomains",

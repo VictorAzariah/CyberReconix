@@ -3,8 +3,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app:/app/backend:/app/backend/vendor/pathplunderer:/app/backend/vendor/endpointgalaxy \
-    CYBERRECONIX_DOCKER=1 \
-    CYBERRECONIX_DATA_DIR=/data
+    FLAWHAWK_DOCKER=1 \
+    FLAWHAWK_DATA_DIR=/data
 
 WORKDIR /app
 
@@ -18,15 +18,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt && \
-    pip install --no-cache-dir offat wapiti3 arjun
+    pip install --no-cache-dir offat wapiti3 && \
+    python3 -m venv /opt/pynt-venv && \
+    /opt/pynt-venv/bin/pip install --no-cache-dir pyntcli && \
+    ln -sf /opt/pynt-venv/bin/pynt /usr/local/bin/pynt || true
 
-# Install checksum-verified ProjectDiscovery & Gobuster web/DNS utilities
+# Install checksum-verified ProjectDiscovery, Gobuster & Kiterunner web/API utilities
 ARG NUCLEI_VERSION=3.11.1
 ARG KATANA_VERSION=1.9.0
 ARG HTTPX_VERSION=1.13.1
 ARG SUBFINDER_VERSION=2.17.0
 ARG DNSX_VERSION=1.3.1
 ARG GOBUSTER_VERSION=3.8.2
+ARG KITERUNNER_VERSION=1.0.2
 RUN arch="$(dpkg --print-architecture)" \
     && case "$arch" in \
          amd64) pd_arch="linux_amd64"; gb_arch="Linux_x86_64" ;; \
@@ -52,11 +56,18 @@ RUN arch="$(dpkg --print-architecture)" \
     && (cd /tmp && grep "gobuster_${gb_arch}.tar.gz$" gobuster_checksums.txt | awk '{print $1 "  gobuster.tar.gz"}' | sha256sum -c -) \
     && tar -xzf /tmp/gobuster.tar.gz -C /usr/local/bin gobuster \
     && chmod +x /usr/local/bin/gobuster \
-    && rm -f /tmp/gobuster.tar.gz /tmp/gobuster_checksums.txt
+    && rm -f /tmp/gobuster.tar.gz /tmp/gobuster_checksums.txt \
+    && kr_arch="$arch" \
+    && curl -fsSL "https://github.com/assetnote/kiterunner/releases/download/v${KITERUNNER_VERSION}/kiterunner_${KITERUNNER_VERSION}_linux_${kr_arch}.tar.gz" -o /tmp/kiterunner.tar.gz \
+    && curl -fsSL "https://github.com/assetnote/kiterunner/releases/download/v${KITERUNNER_VERSION}/kiterunner_${KITERUNNER_VERSION}_checksums.txt" -o /tmp/kiterunner_checksums.txt \
+    && (cd /tmp && grep "kiterunner_${KITERUNNER_VERSION}_linux_${kr_arch}.tar.gz$" kiterunner_checksums.txt | awk '{print $1 "  kiterunner.tar.gz"}' | sha256sum -c -) \
+    && tar -xzf /tmp/kiterunner.tar.gz -C /usr/local/bin kr \
+    && chmod +x /usr/local/bin/kr \
+    && rm -f /tmp/kiterunner.tar.gz /tmp/kiterunner_checksums.txt
 
 COPY backend /app/backend
-COPY cyberreconix /app/cyberreconix
+COPY flawhawk /app/flawhawk
 COPY wordlists /app/wordlists
-COPY cyberreconix.py pyproject.toml /app/
+COPY flawhawk.py pyproject.toml /app/
 
 CMD ["celery", "-A", "app.core.celery_app", "worker", "-Q", "web", "--concurrency=2", "--loglevel=info"]

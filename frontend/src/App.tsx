@@ -17,13 +17,13 @@ import {
   Network,
   OctagonX,
   Settings,
-  Shield,
   ShieldAlert,
   ShieldCheck,
   Sun,
   Wrench,
 } from 'lucide-react'
 import { api } from './api/client'
+import { FlawHawkLogo } from './components/FlawHawkLogo'
 import { ToolHelpModal } from './components/ToolHelpModal'
 import { AIAssistantPage } from './pages/AIAssistantPage'
 import { ApiAssessmentPage } from './pages/ApiAssessmentPage'
@@ -67,13 +67,13 @@ export function App() {
   const [selectedProjectId, setSelectedProjectId] = useState('')
   const [helpTool, setHelpTool] = useState<string | null>(null)
   const [runningCount, setRunningCount] = useState(0)
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('cyberreconix_theme') === 'light' ? 'light' : 'dark'))
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('flawhawk_theme') === 'light' ? 'light' : 'dark'))
   const [privacyMode, setPrivacyMode] = useState<string>('local_only')
   const [health, setHealth] = useState<{ version?: string; os?: { system: string; db_backend?: string; install_mode?: string } }>({})
 
   useEffect(() => {
     document.documentElement.classList.toggle('theme-light', theme === 'light')
-    localStorage.setItem('cyberreconix_theme', theme)
+    localStorage.setItem('flawhawk_theme', theme)
   }, [theme])
 
   const refreshTelemetry = () => {
@@ -102,12 +102,12 @@ export function App() {
     <div className="min-h-screen bg-[#000000] text-zinc-100 flex">
       <aside className="w-60 shrink-0 bg-[#050505] border-r border-zinc-800/90 flex flex-col">
         <div className="p-4 border-b border-zinc-800/90 flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/40 flex items-center justify-center">
-            <Shield className="w-4 h-4 text-cyan-400" />
+          <div className="w-9 h-9 rounded-lg bg-[#101010] border border-cyan-500/40 flex items-center justify-center shrink-0">
+            <FlawHawkLogo className="w-6 h-6 text-white" />
           </div>
-          <div>
-            <div className="text-sm font-bold tracking-wide text-zinc-100">CyberReconix</div>
-            <div className="text-[10px] text-zinc-500">Unified Security Platform</div>
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold tracking-widest text-zinc-100 uppercase leading-tight">FLAWHAWK</div>
+            <div className="text-[9px] tracking-wider text-zinc-400 uppercase leading-tight">AUTOMATED VULNERABILITY ASSESSMENT</div>
           </div>
           <button
             type="button"
@@ -170,8 +170,11 @@ export function App() {
             <ShieldAlert className="w-3 h-3 text-zinc-500" />
           </div>
           <div className="flex items-center justify-between px-1 text-[10px]">
-            <span>v{health.version || '2.0.0'}</span>
+            <span>v{health.version || '2.1.0'}</span>
             <span>{health.os?.install_mode || 'direct'} &bull; {health.os?.db_backend || 'sqlite'}</span>
+          </div>
+          <div className="px-1 text-[10px] text-cyan-400/80 font-medium tracking-wide">
+            Find the Flaw. Prove the Risk.
           </div>
         </div>
       </aside>

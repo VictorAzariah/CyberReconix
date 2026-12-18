@@ -34,7 +34,7 @@ def detect_wildcard_dns(domain: str, timeout: float = 3.0) -> Dict[str, Any]:
     wildcard_ips: Set[str] = set()
     hits = 0
     for _ in range(2):
-        label = "cyberreconix-wc-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=12))
+        label = "flawhawk-wc-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=12))
         test_host = f"{label}.{domain}"
         try:
             ans = resolver.resolve(test_host, "A")
@@ -73,7 +73,7 @@ async def fetch_crtsh_subdomains(domain: str, timeout: float = 12.0) -> List[str
     subs: Set[str] = set()
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.get(url, headers={"User-Agent": "CyberReconix-Discovery/1.0"})
+            resp = await client.get(url, headers={"User-Agent": "FlawHawk-Discovery/1.0"})
             if resp.status_code != 200:
                 return []
             data = resp.json()

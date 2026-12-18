@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Cloud, HelpCircle, Play } from 'lucide-react'
 import { api } from '../api/client'
-import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
+import { CommandPreviewPanel, NoProjectBanner, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
 import type { RiskLevel } from '../types'
 
 export function CloudAssessmentPage({
@@ -52,6 +52,8 @@ export function CloudAssessmentPage({
       />
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
+
+      <NoProjectBanner selectedProjectId={selectedProjectId} />
 
       <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -124,7 +126,7 @@ export function CloudAssessmentPage({
               setErr((e as Error).message)
             }
           }}
-          disabled={riskLevel === 'high' && !approveHighRisk}
+          disabled={!selectedProjectId || (riskLevel === 'high' && !approveHighRisk)}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-50 font-semibold text-white"
         >
           <Play className="w-3.5 h-3.5" /> Start Cloud &amp; Trivy Assessment

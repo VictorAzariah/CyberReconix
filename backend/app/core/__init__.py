@@ -1,1 +1,1 @@
-"""Core infrastructure modules for CyberReconix."""
+"""Core infrastructure modules for FlawHawk."""

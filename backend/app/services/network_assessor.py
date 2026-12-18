@@ -179,7 +179,7 @@ class NetworkAssessor:
                                 "evidence": f"Banner: {ssh_res.get('banner')} | Weak KEX/Ciphers/MACs: {', '.join(weak_all)}",
                                 "description": "SSH server advertises deprecated key-exchange, CBC cipher, or weak MAC algorithms.",
                                 "recommended_fix": "Disable CBC ciphers, SHA-1/MD5 MACs, and weak Diffie-Hellman groups in sshd_config.",
-                                "method": "CyberReconix SSH_MSG_KEXINIT Handshake Audit",
+                                "method": "FlawHawk SSH_MSG_KEXINIT Handshake Audit",
                             })
                         if ssh_audit_bin:
                             try:
@@ -205,7 +205,7 @@ class NetworkAssessor:
                                 "evidence": ftp_res.get("raw", ""),
                                 "description": "FTP server allows unauthenticated anonymous logins.",
                                 "recommended_fix": "Disable anonymous FTP access unless strictly required for public distribution.",
-                                "method": "CyberReconix FTP Anonymous Configuration Check",
+                                "method": "FlawHawk FTP Anonymous Configuration Check",
                             })
                         if not ftp_res.get("has_tls"):
                             host_findings.append({
@@ -218,7 +218,7 @@ class NetworkAssessor:
                                 "evidence": f"FEAT response lacked AUTH TLS: {ftp_res.get('banner', '')}",
                                 "description": "FTP service does not advertise FTPS (AUTH TLS) encryption.",
                                 "recommended_fix": "Require FTPS (AUTH TLS) or migrate file transfers to SFTP.",
-                                "method": "CyberReconix FTP FEAT TLS Inspection",
+                                "method": "FlawHawk FTP FEAT TLS Inspection",
                             })
 
                 # 3. LDAP / LDAPS
@@ -239,7 +239,7 @@ class NetworkAssessor:
                                 "evidence": f"LDAPv3 anonymous BindRequest returned resultCode=0 (tls={use_tls}, hex={ldap_res.get('raw_hex')}).",
                                 "description": "Directory server accepted an unauthenticated LDAP anonymous bind.",
                                 "recommended_fix": "Disable anonymous LDAP binds and enforce authenticated LDAPS/StartTLS access.",
-                                "method": "CyberReconix LDAPv3 Anonymous Bind Check",
+                                "method": "FlawHawk LDAPv3 Anonymous Bind Check",
                             })
                         if ldapsearch_bin:
                             try:
@@ -277,7 +277,7 @@ class NetworkAssessor:
                                 "evidence": f"SMB Negotiate dialect={smb_res.get('dialect_hex')}, signing_enabled={smb_res.get('signing_enabled')}, signing_required=False",
                                 "description": "SMB server does not enforce mandatory packet signing, exposing sessions to relay risks.",
                                 "recommended_fix": "Enforce SMB signing ('RequireSecuritySignature = 1' / 'server signing = mandatory').",
-                                "method": "CyberReconix SMB Negotiate SecurityMode Check",
+                                "method": "FlawHawk SMB Negotiate SecurityMode Check",
                             })
                         if smbclient_bin:
                             try:
@@ -314,25 +314,26 @@ class NetworkAssessor:
                                 "evidence": f"X.224 RDP handshake accepted connection without Hybrid NLA (raw={rdp_res.get('raw_hex')}).",
                                 "description": "RDP listener allows pre-authentication sessions without NLA/CredSSP.",
                                 "recommended_fix": "Enable 'Require user authentication for remote connections by using Network Level Authentication'.",
-                                "method": "CyberReconix X.224 RDP NLA Check",
+                                "method": "FlawHawk X.224 RDP NLA Check",
                             })
 
                 # 6. Telnet / VNC
                 if "telnet" in active_checks and self._service_matches(p, svc, (23,), ("telnet",)):
                     t_res = await asyncio.to_thread(probe_telnet_banner, target, p)
-                    if t_res.get("is_telnet"):
+                    if t_res.get("is_telnet") or t_res.get("tcp_open") or "telnet" in svc:
                         checks_run.append(f"telnet:{p}")
+                        banner_ok = bool(t_res.get("banner_confirmed"))
                         host_findings.append({
-                            "title": f"Cleartext Telnet Service Exposed (Port {p})",
+                            "title": f"Cleartext Telnet Service Exposed (Port {p})" if banner_ok else f"Open Telnet Port Exposed (Port {p})",
                             "severity": "high",
-                            "confidence": "high",
+                            "confidence": "high" if banner_ok else "medium",
                             "cwe": "CWE-319",
                             "port": p,
                             "service": "telnet",
-                            "evidence": t_res.get("banner") or f"Telnet IAC response on {target}:{p}",
-                            "description": "Telnet transmits credentials and management commands without encryption.",
-                            "recommended_fix": "Disable Telnet and migrate administrative access to SSHv2.",
-                            "method": "CyberReconix Telnet Banner Check",
+                            "evidence": t_res.get("banner") or f"Telnet TCP port {p} is open on {target} (nmap_service={svc or 'telnet'}).",
+                            "description": "Telnet transmits authentication credentials and administrative sessions in cleartext without encryption.",
+                            "recommended_fix": "Disable Telnet immediately and migrate administrative access to SSHv2 with key-based authentication.",
+                            "method": "FlawHawk Telnet Port & Banner Exposure Check",
                         })
 
                 if "vnc" in active_checks and self._service_matches(p, svc, (5900, 5901, 5902), ("vnc", "rfb")):
@@ -350,7 +351,7 @@ class NetworkAssessor:
                                 "evidence": f"RFB {v_res.get('rfb_version')} advertised security type 1 (None): {v_res.get('security_types')}",
                                 "description": "VNC server allows unauthenticated remote framebuffer sessions.",
                                 "recommended_fix": "Disable SecurityType=None, require strong VNC/VeNCrypt authentication, and restrict network ACLs.",
-                                "method": "CyberReconix RFB Security-Type Handshake",
+                                "method": "FlawHawk RFB Security-Type Handshake",
                             })
 
                 # 7. Databases (Redis / Memcached / MongoDB / MySQL / PostgreSQL / MSSQL / Elasticsearch)
@@ -370,7 +371,7 @@ class NetworkAssessor:
                                     "evidence": r_res.get("evidence", "+PONG"),
                                     "description": "Redis answered PING without authentication (`requirepass` / ACL).",
                                     "recommended_fix": "Bind Redis to localhost/private VLAN, enable ACLs/requirepass, and protect port 6379.",
-                                    "method": "CyberReconix Redis PING Authentication Check",
+                                    "method": "FlawHawk Redis PING Authentication Check",
                                 })
                     if self._service_matches(p, svc, (11211,), ("memcache",)):
                         m_res = await asyncio.to_thread(probe_memcached_posture, target, p)
@@ -386,7 +387,7 @@ class NetworkAssessor:
                                 "evidence": m_res.get("version", "VERSION"),
                                 "description": "Memcached exposed version/cache metadata over unauthenticated TCP.",
                                 "recommended_fix": "Bind Memcached to 127.0.0.1 and enforce SASL/firewall isolation.",
-                                "method": "CyberReconix Memcached Version Check",
+                                "method": "FlawHawk Memcached Version Check",
                             })
                     if self._service_matches(p, svc, (27017,), ("mongod", "mongodb")):
                         mg_res = await asyncio.to_thread(probe_mongodb_posture, target, p)
@@ -403,7 +404,7 @@ class NetworkAssessor:
                                     "evidence": mg_res.get("evidence", "listDatabases succeeded"),
                                     "description": "MongoDB permitted unauthenticated database metadata enumeration.",
                                     "recommended_fix": "Enable MongoDB authorization (`security.authorization: enabled`) and bind to internal networks.",
-                                    "method": "CyberReconix MongoDB Wire Protocol Check",
+                                    "method": "FlawHawk MongoDB Wire Protocol Check",
                                 })
                     if self._service_matches(p, svc, (3306,), ("mysql", "mariadb")):
                         my_res = await asyncio.to_thread(probe_mysql_greeting, target, p)
@@ -420,7 +421,7 @@ class NetworkAssessor:
                                     "evidence": f"MySQL greeting version={my_res.get('version')}, CLIENT_SSL flag absent.",
                                     "description": "MySQL/MariaDB server greeting does not advertise SSL/TLS encryption support.",
                                     "recommended_fix": "Configure require_secure_transport=ON with valid TLS certificates.",
-                                    "method": "CyberReconix MySQL Greeting Handshake",
+                                    "method": "FlawHawk MySQL Greeting Handshake",
                                 })
                     if self._service_matches(p, svc, (5432,), ("postgres",)):
                         pg_res = await asyncio.to_thread(probe_postgresql_posture, target, p)
@@ -437,7 +438,7 @@ class NetworkAssessor:
                                     "evidence": "PostgreSQL SSLRequest rejected ('N').",
                                     "description": "PostgreSQL server does not accept encrypted TLS connections.",
                                     "recommended_fix": "Enable ssl = on in postgresql.conf and enforce hostssl rules in pg_hba.conf.",
-                                    "method": "CyberReconix PostgreSQL SSLRequest Probe",
+                                    "method": "FlawHawk PostgreSQL SSLRequest Probe",
                                 })
                     if self._service_matches(p, svc, (1433,), ("ms-sql", "mssql")):
                         ms_res = await asyncio.to_thread(probe_mssql_prelogin, target, p)
@@ -457,7 +458,7 @@ class NetworkAssessor:
                                 "evidence": es.get("body", ""),
                                 "description": "Elasticsearch /_cluster/health returned live cluster state without authentication.",
                                 "recommended_fix": "Enable X-Pack / OpenSearch TLS and role-based authentication.",
-                                "method": "CyberReconix Elasticsearch API Check",
+                                "method": "FlawHawk Elasticsearch API Check",
                             })
 
                 # 8. Messaging (SMTP / POP3 / IMAP / MQTT / AMQP / SIP)
@@ -477,7 +478,7 @@ class NetworkAssessor:
                                     "evidence": sm.get("raw", ""),
                                     "description": "SMTP listener did not advertise STARTTLS after EHLO.",
                                     "recommended_fix": "Configure STARTTLS certificates in MTA settings.",
-                                    "method": "CyberReconix SMTP EHLO Audit",
+                                    "method": "FlawHawk SMTP EHLO Audit",
                                 })
                             if sm.get("vrfy_enabled"):
                                 host_findings.append({
@@ -490,7 +491,7 @@ class NetworkAssessor:
                                     "evidence": sm.get("raw", ""),
                                     "description": "SMTP VRFY can disclose valid local mailbox accounts.",
                                     "recommended_fix": "Set disable_vrfy_command = yes in MTA configuration.",
-                                    "method": "CyberReconix SMTP VRFY Check",
+                                    "method": "FlawHawk SMTP VRFY Check",
                                 })
                     if self._service_matches(p, svc, (110, 143), ("pop3", "imap")):
                         kind = "pop3" if (p == 110 or "pop3" in svc) else "imap"
@@ -508,7 +509,7 @@ class NetworkAssessor:
                                     "evidence": pm.get("raw", ""),
                                     "description": f"{kind.upper()} service allows unencrypted capability advertisement without STARTTLS/STLS.",
                                     "recommended_fix": "Require TLS (IMAPS/POP3S or mandatory STARTTLS).",
-                                    "method": f"CyberReconix {kind.upper()} CAPA/CAPABILITY Check",
+                                    "method": f"FlawHawk {kind.upper()} CAPA/CAPABILITY Check",
                                 })
                     if self._service_matches(p, svc, (1883,), ("mqtt",)):
                         mq = await asyncio.to_thread(probe_mqtt_anonymous, target, p)
@@ -525,7 +526,7 @@ class NetworkAssessor:
                                     "evidence": f"MQTT 3.1.1 CONNECT without credentials received CONNACK returnCode={mq.get('connack_rc')}",
                                     "description": "MQTT IoT message broker accepts unauthenticated anonymous client connections.",
                                     "recommended_fix": "Set allow_anonymous false, enforce TLS 8883, and configure client ACLs.",
-                                    "method": "CyberReconix MQTT CONNECT Auth Check",
+                                    "method": "FlawHawk MQTT CONNECT Auth Check",
                                 })
                     if self._service_matches(p, svc, (5672,), ("amqp",)):
                         am = await asyncio.to_thread(probe_amqp_banner, target, p)
@@ -552,7 +553,7 @@ class NetworkAssessor:
                                 "evidence": dk.get("body", ""),
                                 "description": "Docker daemon REST API is reachable without mutual TLS authentication.",
                                 "recommended_fix": "Disable plaintext TCP socket 2375 and require mTLS (--tlsverify).",
-                                "method": "CyberReconix Docker API /version Probe",
+                                "method": "FlawHawk Docker API /version Probe",
                             })
                     if self._service_matches(p, svc, (6443, 10250), ("kubernetes", "kubelet")):
                         kb = await asyncio.to_thread(probe_http_infra_api, target, p, "kubernetes")
@@ -568,7 +569,7 @@ class NetworkAssessor:
                                 "evidence": kb.get("body", ""),
                                 "description": "Kubernetes control-plane endpoint discloses version JSON unauthenticated.",
                                 "recommended_fix": "Disable anonymous-auth on API server and restrict kube-apiserver firewall ACLs.",
-                                "method": "CyberReconix Kubernetes /version Probe",
+                                "method": "FlawHawk Kubernetes /version Probe",
                             })
                     if self._service_matches(p, svc, (5985,), ("wsman", "winrm")):
                         wr = await asyncio.to_thread(probe_http_infra_api, target, p, "winrm")
@@ -584,7 +585,7 @@ class NetworkAssessor:
                                 "evidence": f"WinRM HTTP listener on port {p} responded HTTP {wr.get('status_code')}.",
                                 "description": "WinRM HTTP listener (5985) exposed; HTTPS WinRM (5986) is strongly preferred.",
                                 "recommended_fix": "Disable WinRM HTTP listener 5985 and enforce HTTPS WinRM 5986 with Kerberos.",
-                                "method": "CyberReconix WinRM HTTP Check",
+                                "method": "FlawHawk WinRM HTTP Check",
                             })
 
                 # 10. TLS External Scanner Checks (sslscan / testssl.sh)
@@ -648,7 +649,7 @@ class NetworkAssessor:
                             "evidence": f"SNMPv2c sysDescr.0 GetRequest returned {sres.get('response_bytes')} bytes.",
                             "description": "SNMPv2c unencrypted community authentication responded to supplied string.",
                             "recommended_fix": "Upgrade to SNMPv3 with authPriv and restrict management ACLs.",
-                            "method": "CyberReconix Explicit SNMPv2c Configuration Check",
+                            "method": "FlawHawk Explicit SNMPv2c Configuration Check",
                         })
                     elif snmpwalk_bin:
                         try:
@@ -687,7 +688,7 @@ class NetworkAssessor:
                                 "evidence": str(ftps),
                                 "description": "Implicit FTPS service accepts deprecated SSL/TLS protocol versions.",
                                 "recommended_fix": "Disable TLS 1.0/1.1 on the FTPS listener.",
-                                "method": "CyberReconix FTPS Handshake Audit",
+                                "method": "FlawHawk FTPS Handshake Audit",
                             })
                 if "dns" in active_checks and self._service_matches(p, svc, (53,), ("domain", "dns")):
                     dns_rec = await asyncio.to_thread(probe_dns_recursion, target, p)
@@ -704,7 +705,7 @@ class NetworkAssessor:
                                 "evidence": f"DNS RD=1 query to {target}:{p} returned RA=1 (rcode=0).",
                                 "description": "Nameserver permits recursive DNS resolution from untrusted hosts.",
                                 "recommended_fix": "Restrict DNS recursion strictly to internal authorized resolvers.",
-                                "method": "CyberReconix DNS Recursion Check",
+                                "method": "FlawHawk DNS Recursion Check",
                             })
                 if "netbios" in active_checks and self._service_matches(p, svc, (137,), ("netbios", "nbns")):
                     nb = await asyncio.to_thread(probe_netbios_nbns, target, p)
@@ -720,7 +721,7 @@ class NetworkAssessor:
                             "evidence": f"NBSTAT response ({nb.get('response_bytes')} bytes) from {target}:{p}.",
                             "description": "Legacy NetBIOS Name Service responds to node status queries.",
                             "recommended_fix": "Disable NetBIOS over TCP/IP unless strictly required by legacy Windows systems.",
-                            "method": "CyberReconix NBSTAT UDP Probe",
+                            "method": "FlawHawk NBSTAT UDP Probe",
                         })
                 if "kerberos" in active_checks and self._service_matches(p, svc, (88,), ("kerberos", "kpasswd")):
                     krb = await asyncio.to_thread(probe_kerberos_posture, target, p)
@@ -740,7 +741,7 @@ class NetworkAssessor:
                             "evidence": f"Oracle TNS listener responded ({ora})",
                             "description": "Oracle Database TNS listener is network reachable; restrict via ACL (`VALIDNODE_CHECKING`).",
                             "recommended_fix": "Restrict TNS listener IP access via `TCP.VALIDNODE_CHECKING` and encrypt connections with TCPS.",
-                            "method": "CyberReconix Oracle TNS Probe",
+                            "method": "FlawHawk Oracle TNS Probe",
                         })
                 if "tftp" in active_checks and self._service_matches(p, svc, (69,), ("tftp",)):
                     tftp = await asyncio.to_thread(probe_tftp_readiness, target, p)
@@ -756,7 +757,7 @@ class NetworkAssessor:
                             "evidence": f"TFTP server responded to probe RRQ on {target}:{p}: {tftp.get('error_msg')}",
                             "description": "TFTP lacks built-in authentication or encryption.",
                             "recommended_fix": "Disable TFTP or replace with SFTP/HTTPS for provisioning.",
-                            "method": "CyberReconix TFTP UDP Probe",
+                            "method": "FlawHawk TFTP UDP Probe",
                         })
                 if "vpn" in active_checks and self._service_matches(p, svc, (500, 4500), ("isakmp", "ike", "ipsec", "openvpn", "wireguard")):
                     ike = await asyncio.to_thread(probe_ike_ipsec_isakmp, target, p)

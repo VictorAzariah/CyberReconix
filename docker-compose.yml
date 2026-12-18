@@ -1,19 +1,19 @@
-name: cyberreconix
+name: flawhawk
 
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: cyberreconix-postgres
+    container_name: flawhawk-postgres
     labels:
-      com.cyberreconix.service: "postgres"
+      com.flawhawk.service: "postgres"
     environment:
-      POSTGRES_DB: cyberreconix
-      POSTGRES_USER: cyberreconix
-      POSTGRES_PASSWORD: ${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}
+      POSTGRES_DB: flawhawk
+      POSTGRES_USER: flawhawk
+      POSTGRES_PASSWORD: ${FLAWHAWK_PG_PASSWORD:-flawhawk_local_pg}
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cyberreconix -d cyberreconix"]
+      test: ["CMD-SHELL", "pg_isready -U flawhawk -d flawhawk"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -22,9 +22,9 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: cyberreconix-redis
+    container_name: flawhawk-redis
     labels:
-      com.cyberreconix.service: "redis"
+      com.flawhawk.service: "redis"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -40,18 +40,21 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.backend
-    container_name: cyberreconix-backend
+    container_name: flawhawk-backend
     labels:
-      com.cyberreconix.service: "backend"
+      com.flawhawk.service: "backend"
     environment:
-      CYBERRECONIX_DOCKER: "1"
-      CYBERRECONIX_DATA_DIR: /data
-      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
-      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_DOCKER: "1"
+      FLAWHAWK_DATA_DIR: /data
+      FLAWHAWK_DATABASE_URL: postgresql://flawhawk:${FLAWHAWK_PG_PASSWORD:-flawhawk_local_pg}@postgres:5432/flawhawk
+      FLAWHAWK_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_OLLAMA_URL: http://ollama:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:8742:8742"
     volumes:
-      - cyberreconix_data:/data
+      - flawhawk_data:/data
       - wordlists_data:/app/wordlists
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
@@ -66,17 +69,20 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.backend
-    container_name: cyberreconix-worker-orchestrator
+    container_name: flawhawk-worker-orchestrator
     labels:
-      com.cyberreconix.service: "worker-orchestrator"
+      com.flawhawk.service: "worker-orchestrator"
     command: ["celery", "-A", "app.core.celery_app", "worker", "-Q", "orchestrator,celery", "--concurrency=2", "--loglevel=info"]
     environment:
-      CYBERRECONIX_DOCKER: "1"
-      CYBERRECONIX_DATA_DIR: /data
-      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
-      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_DOCKER: "1"
+      FLAWHAWK_DATA_DIR: /data
+      FLAWHAWK_DATABASE_URL: postgresql://flawhawk:${FLAWHAWK_PG_PASSWORD:-flawhawk_local_pg}@postgres:5432/flawhawk
+      FLAWHAWK_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_OLLAMA_URL: http://ollama:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      - cyberreconix_data:/data
+      - flawhawk_data:/data
       - wordlists_data:/app/wordlists
     depends_on:
       backend:
@@ -94,19 +100,19 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.worker-network
-    container_name: cyberreconix-worker-network
+    container_name: flawhawk-worker-network
     labels:
-      com.cyberreconix.service: "worker-network"
+      com.flawhawk.service: "worker-network"
     environment:
-      CYBERRECONIX_DOCKER: "1"
-      CYBERRECONIX_DATA_DIR: /data
-      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
-      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_DOCKER: "1"
+      FLAWHAWK_DATA_DIR: /data
+      FLAWHAWK_DATABASE_URL: postgresql://flawhawk:${FLAWHAWK_PG_PASSWORD:-flawhawk_local_pg}@postgres:5432/flawhawk
+      FLAWHAWK_REDIS_URL: redis://redis:6379/0
     cap_add:
       - NET_RAW
       - NET_ADMIN
     volumes:
-      - cyberreconix_data:/data
+      - flawhawk_data:/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -125,16 +131,19 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.worker-web
-    container_name: cyberreconix-worker-web
+    container_name: flawhawk-worker-web
     labels:
-      com.cyberreconix.service: "worker-web"
+      com.flawhawk.service: "worker-web"
     environment:
-      CYBERRECONIX_DOCKER: "1"
-      CYBERRECONIX_DATA_DIR: /data
-      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
-      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_DOCKER: "1"
+      FLAWHAWK_DATA_DIR: /data
+      FLAWHAWK_DATABASE_URL: postgresql://flawhawk:${FLAWHAWK_PG_PASSWORD:-flawhawk_local_pg}@postgres:5432/flawhawk
+      FLAWHAWK_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_OLLAMA_URL: http://ollama:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      - cyberreconix_data:/data
+      - flawhawk_data:/data
       - wordlists_data:/app/wordlists
     depends_on:
       postgres:
@@ -154,16 +163,19 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.worker-cloud
-    container_name: cyberreconix-worker-cloud
+    container_name: flawhawk-worker-cloud
     labels:
-      com.cyberreconix.service: "worker-cloud"
+      com.flawhawk.service: "worker-cloud"
     environment:
-      CYBERRECONIX_DOCKER: "1"
-      CYBERRECONIX_DATA_DIR: /data
-      CYBERRECONIX_DATABASE_URL: postgresql://cyberreconix:${CYBERRECONIX_PG_PASSWORD:-cyberreconix_local_pg}@postgres:5432/cyberreconix
-      CYBERRECONIX_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_DOCKER: "1"
+      FLAWHAWK_DATA_DIR: /data
+      FLAWHAWK_DATABASE_URL: postgresql://flawhawk:${FLAWHAWK_PG_PASSWORD:-flawhawk_local_pg}@postgres:5432/flawhawk
+      FLAWHAWK_REDIS_URL: redis://redis:6379/0
+      FLAWHAWK_OLLAMA_URL: http://ollama:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      - cyberreconix_data:/data
+      - flawhawk_data:/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -182,9 +194,9 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.frontend
-    container_name: cyberreconix-frontend
+    container_name: flawhawk-frontend
     labels:
-      com.cyberreconix.service: "frontend"
+      com.flawhawk.service: "frontend"
     ports:
       - "127.0.0.1:3000:80"
     depends_on:
@@ -195,21 +207,42 @@ services:
 
   ollama:
     image: ollama/ollama:latest
-    container_name: cyberreconix-ollama
+    container_name: flawhawk-ollama
     labels:
-      com.cyberreconix.service: "ollama"
-    profiles:
-      - ai
+      com.flawhawk.service: "ollama"
+    environment:
+      OLLAMA_KEEP_ALIVE: "3m"
+    expose:
+      - "11434"
     ports:
-      - "127.0.0.1:11434:11434"
+      - "127.0.0.1:11435:11434"
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
     restart: unless-stopped
     mem_limit: 4096m
+
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: flawhawk-ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "ollama pull qwen3.5:2b || echo 'Offline or pull skipped; run POST /api/ai/builtin-qwen/pull later.'"
+    restart: "no"
 
 volumes:
   pg_data:
   redis_data:
-  cyberreconix_data:
+  flawhawk_data:
   wordlists_data:
   ollama_data:

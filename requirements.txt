@@ -17,6 +17,9 @@ colorama>=0.4.6
 tqdm>=4.66.0
 tldextract>=5.1.0
 idna>=3.10
+arjun>=2.2.7
+schemathesis>=4.36.0
+# pyntcli pins requests==2.31.0; installed in an isolated CLI venv (.venv_pynt / /opt/pynt-venv)
 pytest>=8.3.0
 pytest-asyncio>=0.24.0
 setuptools>=68.0

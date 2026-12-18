@@ -1,5 +1,5 @@
 """
-CyberReconix Tool Help & Documentation Engine:
+FlawHawk Tool Help & Documentation Engine:
 Retrieves authentic installed `--help` / `-h` / subcommand usage and versions
 cleanly without ever launching a scan or executing arbitrary shell strings.
 """
@@ -143,10 +143,10 @@ class ToolHelpService:
             raw_output = (
                 f"Burp Suite Integration Help ({version_str or 'Not detected locally'})\n"
                 f"Executable: {exe or 'Not configured'}\n\n"
-                "Operational Modes in CyberReconix:\n"
+                "Operational Modes in FlawHawk:\n"
                 "  1. Proxy Forwarding Mode (Community & Professional):\n"
                 "     - Dedicated proxy listener (default http://127.0.0.1:8080)\n"
-                "     - CyberReconix routes authorized web/crawler HTTP requests ONLY when Burp Integration is enabled\n"
+                "     - FlawHawk routes authorized web/crawler HTTP requests ONLY when Burp Integration is enabled\n"
                 "     - Global Windows OS proxy settings are NEVER modified\n"
                 "     - Supports custom Burp CA certificate path (.der/.pem) for controlled HTTPS interception\n\n"
                 "  2. REST API Correlation Mode (Burp Suite Professional / Custom Montoya API Extensions):\n"
@@ -191,7 +191,7 @@ class ToolHelpService:
 
         docker_service = meta.get("docker_service")
         if not raw_output and docker_service and docker_service != "backend":
-            container_name = f"cyberreconix-{docker_service}"
+            container_name = f"flawhawk-{docker_service}"
             d_help = await asyncio.to_thread(
                 self._exec_docker_help_sync,
                 container_name,

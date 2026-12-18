@@ -1,6 +1,6 @@
 # Tool Integrations Guide (`v2.0.0`)
 
-CyberReconix (`backend/app/adapters/tool_registry.py`) registers **41** security utilities and internal engines across native hosts, Kali Linux/WSL2, Docker Compose workers, and Windows Desktop integrations.
+FlawHawk (`backend/app/adapters/tool_registry.py`) registers **41** security utilities and internal engines across native hosts, Kali Linux/WSL2, Docker Compose workers, and Windows Desktop integrations.
 
 ## Bundled In-Process Modules
 
@@ -16,7 +16,7 @@ CyberReconix (`backend/app/adapters/tool_registry.py`) registers **41** security
 ## SQLMap + Ghauri Non-Destructive Integration (`backend/app/adapters/sqli_adapter.py`)
 
 - Strictly enforces `--batch`, `--level=1`, `--risk=1`, rejecting `--dump`, `--dump-all`, `--os-shell`, `--sql-shell`, `--file-read`, `--file-write`, `--passwords`, `-a`.
-- Supports operator engine preference (`auto`, `sqlmap`, `ghauri`). When SQLMap hits WAF/403 or recoverable failures (`exit_code != 0`, timeout, critical error), CyberReconix automatically falls back to Ghauri and records the trigger reason inside task logs and evidence artifacts.
+- Supports operator engine preference (`auto`, `sqlmap`, `ghauri`). When SQLMap hits WAF/403 or recoverable failures (`exit_code != 0`, timeout, critical error), FlawHawk automatically falls back to Ghauri and records the trigger reason inside task logs and evidence artifacts.
 
 ## Optional BloodHound & `bloodhound-python` (`backend/app/adapters/bloodhound_adapter.py`)
 

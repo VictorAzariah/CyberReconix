@@ -63,7 +63,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
     return <div className="p-4 rounded border border-red-800 bg-red-950/50 text-red-300 text-sm">Failed to load dashboard: {err}</div>
   }
   if (!data) {
-    return <div className="text-zinc-400 text-sm">Loading CyberReconix telemetry...</div>
+    return <div className="text-zinc-400 text-sm">Loading FlawHawk telemetry...</div>
   }
 
   const k = data.kpis
@@ -199,7 +199,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: string) => void
               v{data.latest_updates?.installed_version || '2.0.0'}
             </div>
             <div className="text-[11px] text-zinc-400 mt-0.5">
-              {data.latest_updates?.repo || 'VictorAzariah/CyberReconix'} &bull; {data.latest_updates?.backups_count ?? 0} backup(s)
+              {data.latest_updates?.repo || 'VictorAzariah/FlawHawk'} &bull; {data.latest_updates?.backups_count ?? 0} backup(s)
             </div>
           </div>
           <DownloadCloud className="w-6 h-6 text-fuchsia-400" />

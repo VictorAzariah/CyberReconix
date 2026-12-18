@@ -1,5 +1,5 @@
 """
-Professional HTML, DOCX, and PDF Report Generator for CyberReconix.
+Professional HTML, DOCX, and PDF Report Generator for FlawHawk.
 Supports project-level and scan/run-level reporting, embeds evidence, exact commands,
 and safe screenshots inside SCREENSHOTS_DIR while strictly redacting all secrets.
 """
@@ -127,7 +127,7 @@ class ReportGenerator:
         findings = [f for f in findings if self._matches_module(f, module)]
         scope = self.scope_engine.get_scope(project_id)
         settings = self.db.get_setting("global_settings", {}) or {}
-        org_name = self._scrub(settings.get("report_organization", "CyberReconix Security Assessment"))
+        org_name = self._scrub(settings.get("report_organization", "FlawHawk Security Assessment"))
 
         findings.sort(key=lambda f: SEVERITY_ORDER.get(f["severity"], 0), reverse=True)
         sev_counts = {k: 0 for k in ("critical", "high", "medium", "low", "informational")}
@@ -245,7 +245,7 @@ class ReportGenerator:
         data = self.gather_project_bundle(project_id, run_id=run_id, module=module)
         mod_sfx = f"_{module}" if module and module != "combined" else ""
         suffix = f"_{run_id}" if run_id else ""
-        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{mod_sfx}{suffix}.html")
+        out = output_path or (REPORTS_DIR / f"flawhawk_report_{project_id}{mod_sfx}{suffix}.html")
 
         sev = data["summary"]["severity_distribution"]
         findings_html = ""
@@ -297,7 +297,7 @@ class ReportGenerator:
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>CyberReconix Security Assessment Report — {html.escape(data['project']['name'])}</title>
+<title>FlawHawk Security Assessment Report — {html.escape(data['project']['name'])}</title>
 <style>
   body {{ font-family: 'Segoe UI', system-ui, sans-serif; background: #070c18; color: #e2e8f0; margin: 0; padding: 36px; line-height: 1.55; }}
   .container {{ max-width: 1100px; margin: 0 auto; background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 36px; }}
@@ -330,8 +330,17 @@ class ReportGenerator:
 </head>
 <body>
 <div class="container">
-  <h1>{html.escape(APP_NAME)} Security Assessment Report</h1>
-  <p class="subtitle">{html.escape(APP_TAGLINE)} &bull; {html.escape(data['organization'])} &bull; Scope Filter: {html.escape(data['run_filter'])} &bull; Generated {html.escape(data['generated_at'])}</p>
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">
+    <svg width="36" height="36" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="FlawHawk">
+      <rect width="64" height="64" rx="14" fill="#050505" stroke="#22D3EE" stroke-width="2"/>
+      <path d="M15 47C15 39 20 31 27 25C29.5 18.5 34.5 13 40.5 13C43.5 13 45.5 14.8 46.2 17.5C48.8 18 51.2 19.6 52.2 21.8C49.8 22.3 48.2 22.1 46.8 21.5C47.3 29 44 37.5 36.5 43.2C31.2 47.2 24.5 48.5 15 47Z" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M19.5 44.5L10.5 52.5" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M27.5 46.8L25.5 54M35 44.2L35.2 54" stroke="#22D3EE" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="42" cy="18.2" r="2.2" fill="#22D3EE"/>
+    </svg>
+    <h1 style="margin:0">{html.escape(APP_NAME)} Security Assessment Report</h1>
+  </div>
+  <p class="subtitle">Automated Vulnerability Assessment &bull; {html.escape(APP_TAGLINE)} &bull; {html.escape(data['organization'])} &bull; Scope Filter: {html.escape(data['run_filter'])} &bull; Generated {html.escape(data['generated_at'])}</p>
 
   <h2>1. Executive Summary & Scope</h2>
   <p><strong>Project:</strong> {html.escape(data['project']['name'])}<br/>
@@ -359,7 +368,7 @@ class ReportGenerator:
   </table>
 
   <h2>4. Methodology, Tools Used & Limitations</h2>
-  <p>Assessments followed CyberReconix deterministic scope validation, conservative rate limits, non-destructive service posture checks, and rule-based severity evaluation. Automated password brute-forcing and exploitation payloads are excluded by policy; secrets are redacted prior to export.</p>
+  <p>Assessments followed FlawHawk deterministic scope validation, conservative rate limits, non-destructive service posture checks, and rule-based severity evaluation. Automated password brute-forcing and exploitation payloads are excluded by policy; secrets are redacted prior to export.</p>
   <table>
     <thead><tr><th>Task ID</th><th>Mode</th><th>Tool</th><th>Version</th><th>Status</th><th>Command Executed</th></tr></thead>
     <tbody>{tasks_rows or '<tr><td colspan="6">No tasks executed yet.</td></tr>'}</tbody>
@@ -378,7 +387,7 @@ class ReportGenerator:
         data = self.gather_project_bundle(project_id, run_id=run_id, module=module)
         mod_sfx = f"_{module}" if module and module != "combined" else ""
         suffix = f"_{run_id}" if run_id else ""
-        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{mod_sfx}{suffix}.docx")
+        out = output_path or (REPORTS_DIR / f"flawhawk_report_{project_id}{mod_sfx}{suffix}.docx")
 
         doc = Document()
         doc.add_heading(f"{APP_NAME} Security Assessment Report ({data['module_filter'].upper()})", level=0)
@@ -460,9 +469,9 @@ class ReportGenerator:
         data = self.gather_project_bundle(project_id, run_id=run_id, module=module)
         mod_sfx = f"_{module}" if module and module != "combined" else ""
         suffix = f"_{run_id}" if run_id else ""
-        out = output_path or (REPORTS_DIR / f"cyberreconix_report_{project_id}{mod_sfx}{suffix}.pdf")
+        out = output_path or (REPORTS_DIR / f"flawhawk_report_{project_id}{mod_sfx}{suffix}.pdf")
 
-        doc = SimpleDocTemplate(str(out), pagesize=LETTER, title=f"CyberReconix Report - {data['project']['name']}")
+        doc = SimpleDocTemplate(str(out), pagesize=LETTER, title=f"FlawHawk Report - {data['project']['name']}")
         styles = getSampleStyleSheet()
         h1 = styles["Heading1"]
         h2 = styles["Heading2"]

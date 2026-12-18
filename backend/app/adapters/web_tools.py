@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import platform
 import re
+import shlex
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -14,8 +15,10 @@ from urllib.parse import urljoin
 
 import httpx
 
+from app.adapters.api_tools import find_pynt, find_schemathesis
 from app.adapters.base import UnsafeArgumentError, format_command_display, probe_version, run_managed_subprocess
 from app.adapters.endpoint_galaxy import build_passive_endpoint_galaxy_command, find_endpoint_galaxy
+from app.adapters.kiterunner_adapter import default_api_wordlist
 from app.adapters.nmap_adapter import build_tcp_profile_command, find_nmap
 from app.adapters.nuclei_adapter import build_safe_nuclei_command, find_nuclei
 from app.adapters.path_discovery import (
@@ -29,6 +32,61 @@ from app.adapters.path_discovery import (
 from app.adapters.trivy_adapter import build_trivy_command, find_trivy
 from app.config import detect_common_wordlist, find_executable
 from app.core.task_engine import TaskContext
+
+_FORBIDDEN_CUSTOM_FLAGS = {
+    "--dump", "--dump-all", "--os-shell", "--os-pwn", "--sql-shell", "--brute",
+    "--ddos", "--dos", "-oS", "--exploit", "--eval",
+}
+
+
+def split_safe_custom_args(raw_args: str) -> List[str]:
+    """Parse user-entered optional tool flags safely without shell metacharacters or destructive switches."""
+    clean = (raw_args or "").strip()
+    if not clean:
+        return []
+    if any(ch in clean for ch in (";", "&", "|", "`", "$", "\n", "\r", ">", "<")):
+        raise UnsafeArgumentError("Shell metacharacters (`;`, `&`, `|`, `` ` ``, `$`, `<`, `>`) are forbidden in optional arguments.")
+    try:
+        tokens = shlex.split(clean)
+    except ValueError as exc:
+        raise UnsafeArgumentError(f"Malformed custom command flags: {exc}") from exc
+    for tok in tokens:
+        low = tok.lower().split("=")[0]
+        if low in _FORBIDDEN_CUSTOM_FLAGS:
+            raise UnsafeArgumentError(f"Disallowed destructive/exploit flag rejected: {tok}")
+    return tokens
+
+
+TOOL_COMMAND_PRESETS: Dict[str, List[Dict[str, Any]]] = {
+    "nmap": [
+        {"id": "light", "label": "Light (Top 1000 Safe)", "description": "Conservative -T2 top 1000 TCP scan at 10 pps", "options": {"profile": "default_ports", "rate_limit_rps": 10}, "extra_args": []},
+        {"id": "normal", "label": "Normal (Default + Service Enum)", "description": "Standard -T2/-sV -sC service version discovery", "options": {"profile": "default_ports", "rate_limit_rps": 15}, "extra_args": ["-sV", "-sC"]},
+        {"id": "aggressive", "label": "Aggressive (All 65535 Ports, Non-DoS)", "description": "Full -p- port sweep with safe NSE checks (-T3, max-rate 30)", "options": {"profile": "all_ports", "rate_limit_rps": 25}, "extra_args": ["-sV", "--script", "default,safe and not (dos or exploit or brute)"]},
+    ],
+    "nuclei": [
+        {"id": "light", "label": "Light (Safe Config/Exposure)", "description": "1 req/s misconfig, exposure, ssl, tls, tech tags only", "options": {"risk_level": "low", "rate_limit_rps": 1}, "extra_args": []},
+        {"id": "normal", "label": "Normal (Standard Non-DoS)", "description": "Standard `nuclei -u` profile excluding DoS/exploit/brute", "options": {"risk_level": "medium", "rate_limit_rps": 3}, "extra_args": []},
+        {"id": "aggressive", "label": "Aggressive (Full Safe Coverage)", "description": "5 req/s comprehensive templates (excluding dos, exploit, brute)", "options": {"risk_level": "high", "rate_limit_rps": 5}, "extra_args": ["-stats"]},
+        {"id": "cve_lookup", "label": "Specific CVE Check (-id)", "description": "Test a specific CVE template (`-id CVE-YYYY-NNNN`)", "options": {"risk_level": "medium", "rate_limit_rps": 3}, "extra_args": ["-id", "CVE-2024-6387"]},
+    ],
+    "pathplunderer": [
+        {"id": "light", "label": "Light (common.txt @ 2 rps)", "description": "Rate-limited common.txt discovery without recursion", "options": {"rate_limit_rps": 2, "threads": 1}, "extra_args": []},
+        {"id": "normal", "label": "Normal (common.txt + Extensions)", "description": "Standard PathPlunderer run with backup/config suffixes", "options": {"rate_limit_rps": 4, "threads": 2}, "extra_args": ["-e", "php,html,json,txt"]},
+        {"id": "aggressive", "label": "Aggressive (Fast Bounded Sweep)", "description": "Higher concurrency bounded directory sweep", "options": {"rate_limit_rps": 8, "threads": 4}, "extra_args": ["-e", "php,bak,old,env,json,yml"]},
+        {"id": "wayback", "label": "Wayback Archive (--wayback)", "description": "Query historical Wayback URLs alongside PathPlunderer discovery", "options": {"rate_limit_rps": 3, "threads": 2}, "extra_args": ["--wayback"]},
+    ],
+    "katana": [
+        {"id": "light", "label": "Light (Depth 1 Passive JS)", "description": "Shallow depth-1 origin-locked crawl", "options": {"depth": 1, "rate_limit_rps": 2}, "extra_args": []},
+        {"id": "normal", "label": "Normal (Depth 2 + JS)", "description": "Standard scope-locked JS and endpoint crawl", "options": {"depth": 2, "rate_limit_rps": 3}, "extra_args": []},
+        {"id": "aggressive", "label": "Aggressive (Depth 4 + Forms)", "description": "Deep origin-locked crawl including form extraction", "options": {"depth": 4, "rate_limit_rps": 6}, "extra_args": ["-fx"]},
+        {"id": "wayback", "label": "Wayback Archive (-wayback)", "description": "Include known archive endpoints alongside crawl", "options": {"depth": 2, "rate_limit_rps": 3}, "extra_args": ["-known-files", "all"]},
+    ],
+    "kiterunner": [
+        {"id": "light", "label": "Light (routes.kite @ 1 conn)", "description": "Conservative Kiterunner API probe using bundled routes.kite", "options": {"rate_limit_rps": 2}, "extra_args": ["-x", "1"]},
+        {"id": "normal", "label": "Normal (routes.kite Standard)", "description": "Bundled `routes.kite` discovery at balanced concurrency", "options": {"rate_limit_rps": 4}, "extra_args": ["-x", "2"]},
+        {"id": "aggressive", "label": "Aggressive (Full routes.kite)", "description": "Higher bounded route throughput against scoped APIs", "options": {"rate_limit_rps": 8}, "extra_args": ["-x", "4", "--timeout", "10s"]},
+    ],
+}
 
 
 def find_httpx_bin(custom_path: Optional[str] = None) -> Optional[str]:
@@ -135,35 +193,65 @@ async def run_cms_passive_hygiene(base_url: str, client: httpx.AsyncClient) -> L
     return findings
 
 
+def get_tool_presets_catalog() -> Dict[str, List[Dict[str, Any]]]:
+    """Return ready-made Light/Normal/Aggressive/(special) command presets for every integrated tool."""
+    default_tools = [
+        "nmap", "nuclei", "pathplunderer", "endpointgalaxy", "katana", "wapiti", "offat",
+        "httpx", "whatweb", "nikto", "testssl", "sslscan", "ssh_audit", "dnsx", "subfinder",
+        "sqlmap", "ghauri", "kiterunner", "arjun", "schemathesis", "pynt", "gobuster",
+        "feroxbuster", "trivy", "zap", "gcloud", "bloodhound_python",
+    ]
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for t in default_tools:
+        if t in TOOL_COMMAND_PRESETS:
+            out[t] = TOOL_COMMAND_PRESETS[t]
+        else:
+            out[t] = [
+                {"id": "light", "label": "Light (Conservative)", "description": f"Minimal-impact conservative {t} run", "options": {"rate_limit_rps": 1}, "extra_args": []},
+                {"id": "normal", "label": "Normal (Balanced)", "description": f"Recommended default {t} assessment", "options": {"rate_limit_rps": 3}, "extra_args": []},
+                {"id": "aggressive", "label": "Aggressive (Thorough Non-DoS)", "description": f"Broader safe non-destructive {t} coverage", "options": {"rate_limit_rps": 6}, "extra_args": []},
+            ]
+    return out
+
+
 def build_validated_custom_command(tool: str, target: str, options: Dict[str, Any]) -> Dict[str, Any]:
     """
     Construct a structured, validated argument array for preview/execution.
-    Blocks shell injection and ensures custom arguments cannot bypass rate limits or safety rules.
+    Applies ready-made presets (`light`, `normal`, `aggressive`, `wayback`, `cve_lookup`, `full_ports`)
+    and optional `custom_args` while blocking shell injection and destructive/exploit flags.
     """
     t = target.strip()
     if not t or any(ch in t for ch in (";", "&", "|", "`", "$", "\n", "\r")):
         raise UnsafeArgumentError("Invalid characters in target.")
 
-    wl = detect_common_wordlist(options.get("wordlist")).get("path") or "wordlists/pathplunderer/common.txt"
-    rate = float(options.get("rate_limit_rps", 2.0))
+    preset_id = str(options.get("preset") or "normal").lower()
+    preset_entry = next((p for p in get_tool_presets_catalog().get(tool, []) if p["id"] == preset_id), None)
+    eff_opts = {**(preset_entry.get("options", {}) if preset_entry else {}), **options}
+    preset_extra = list(preset_entry.get("extra_args", [])) if preset_entry else []
+    user_extra = split_safe_custom_args(str(options.get("custom_args") or ""))
+    combined_extra = preset_extra + user_extra
+
+    wl = detect_common_wordlist(eff_opts.get("wordlist")).get("path") or "wordlists/pathplunderer/common.txt"
+    rate = float(eff_opts.get("rate_limit_rps", 2.0))
     rate = max(0.5, min(rate, 25.0))
 
     if tool == "nmap":
         b = find_nmap() or "nmap"
-        prof = "all_ports" if options.get("profile") == "all_ports" else "default_ports"
+        prof = "all_ports" if (eff_opts.get("profile") == "all_ports" or preset_id in ("aggressive", "full_ports")) else "default_ports"
         args = build_tcp_profile_command(b, [t], profile=prof, rate_pps=rate, use_syn=False)
     elif tool == "nuclei":
         b = find_nuclei() or "nuclei"
-        args = build_safe_nuclei_command(b, t, rate_limit_rps=min(rate, 5.0))
+        r_lvl = str(eff_opts.get("risk_level") or ("low" if preset_id == "light" else ("high" if preset_id == "aggressive" else "medium")))
+        args = build_safe_nuclei_command(b, t, rate_limit_rps=min(rate, 8.0), risk_level=r_lvl)
     elif tool == "pathplunderer":
         b = find_pathplunderer() or "pathplunderer"
-        args = build_safe_pathplunderer_command(b, t, wl, "pp_out.txt", rate_limit_rps=min(rate, 10.0), threads=min(int(options.get("threads", 2)), 4))
+        args = build_safe_pathplunderer_command(b, t, wl, "pp_out.txt", rate_limit_rps=min(rate, 10.0), threads=min(int(eff_opts.get("threads", 2)), 4))
     elif tool == "endpointgalaxy":
         b = find_endpoint_galaxy() or "endpointgalaxy"
-        args = build_passive_endpoint_galaxy_command(b, t, str(options.get("company", "")))
+        args = build_passive_endpoint_galaxy_command(b, t, str(eff_opts.get("company", "")))
     elif tool == "trivy":
         b = find_trivy() or "trivy"
-        ttype = str(options.get("target_type", "fs"))
+        ttype = str(eff_opts.get("target_type", "fs"))
         args = build_trivy_command(b, ttype, t)
     elif tool == "gobuster":
         b = find_gobuster() or "gobuster"
@@ -176,52 +264,69 @@ def build_validated_custom_command(tool: str, target: str, options: Dict[str, An
         args = [b, "-u", t, "-title", "-tech-detect", "-status-code", "-rl", str(int(max(1, min(rate, 10)))), "-silent", "-json"]
     elif tool == "zap":
         b = find_zap_bin() or "zap-baseline.py"
-        args = [b, "-t", t, "-m", "3", "-I"]
+        args = [b, "-t", t, "-m", "5" if preset_id == "aggressive" else "3", "-I"]
     elif tool == "katana":
         from app.adapters.katana_adapter import build_safe_katana_command, find_katana
         b = find_katana() or "katana"
-        args = build_safe_katana_command(b, t, depth=int(options.get("depth", 2)), rate_limit_rps=min(rate, 10.0))
+        args = build_safe_katana_command(b, t, depth=int(eff_opts.get("depth", 2)), rate_limit_rps=min(rate, 10.0))
     elif tool == "wapiti":
         from app.adapters.wapiti_adapter import build_safe_wapiti_command, find_wapiti
         b = find_wapiti() or "wapiti"
-        args = build_safe_wapiti_command(b, t, "wapiti.json", modules=options.get("modules"), approve_intrusive=False)
+        args = build_safe_wapiti_command(b, t, "wapiti.json", modules=eff_opts.get("modules"), approve_intrusive=False)
     elif tool == "offat":
         from app.adapters.offat_adapter import find_offat
         b = find_offat() or "offat"
-        args = [b, "-f", str(options.get("spec_file") or "openapi.json"), "--server", t, "-of", "json", "-o", "offat.json"]
+        args = [b, "-f", str(eff_opts.get("spec_file") or "openapi.json"), "--server", t, "-of", "json", "-o", "offat.json"]
     elif tool == "ssh_audit":
-        args = ["ssh-audit", "-j", "-p", str(int(options.get("port", 22))), t]
+        args = ["ssh-audit", "-j", "-p", str(int(eff_opts.get("port", 22))), t]
     elif tool == "sslscan":
-        args = ["sslscan", "--no-colour", f"{t}:{int(options.get('port', 443))}"]
+        args = ["sslscan", "--no-colour", f"{t}:{int(eff_opts.get('port', 443))}"]
+    elif tool == "testssl":
+        args = ["testssl.sh", "--fast" if preset_id == "light" else "--severity", "LOW", t]
+    elif tool == "nikto":
+        args = ["nikto", "-h", t, "-maxtime", "120s" if preset_id == "light" else "240s", "-Format", "json"]
     elif tool == "subfinder":
-        args = ["subfinder", "-d", t, "-oJ", "-silent"]
+        args = ["subfinder", "-d", t, "-oJ", "-silent"] + (["-all"] if preset_id == "aggressive" else [])
     elif tool == "dnsx":
         args = ["dnsx", "-d", t, "-a", "-aaaa", "-cname", "-mx", "-ns", "-txt", "-resp", "-json", "-silent"]
     elif tool == "whatweb":
-        args = ["whatweb", "-a", "1", "--color=never", "--log-json=-", t]
+        args = ["whatweb", "-a", "3" if preset_id == "aggressive" else "1", "--color=never", "--log-json=-", t]
     elif tool == "sqlmap":
         from app.adapters.sqli_adapter import build_safe_sqlmap_command, find_sqlmap
         b = find_sqlmap() or "sqlmap"
-        args = build_safe_sqlmap_command(b, t, parameter=str(options.get("parameter") or ""))
+        args = build_safe_sqlmap_command(b, t, parameter=str(eff_opts.get("parameter") or ""))
     elif tool == "ghauri":
         from app.adapters.sqli_adapter import build_safe_ghauri_command, find_ghauri
         b = find_ghauri() or "ghauri"
-        args = build_safe_ghauri_command(b, t, parameter=str(options.get("parameter") or ""))
+        args = build_safe_ghauri_command(b, t, parameter=str(eff_opts.get("parameter") or ""))
     elif tool == "kiterunner":
-        from app.adapters.kiterunner_adapter import build_safe_kiterunner_command, default_api_wordlist, find_kiterunner
+        from app.adapters.kiterunner_adapter import build_safe_kiterunner_command, find_kiterunner
         b = find_kiterunner() or "kr"
-        args = build_safe_kiterunner_command(b, t, str(options.get("wordlist") or default_api_wordlist() or "api-endpoints.txt"))
+        kr_wl = str(eff_opts.get("wordlist") or default_api_wordlist(prefer_kite=True) or "wordlists/kiterunner/routes.kite")
+        args = build_safe_kiterunner_command(b, t, kr_wl, max_conn_per_host=4 if preset_id == "aggressive" else 2)
     elif tool == "arjun":
-        args = ["arjun", "-u", t, "-t", "2", "--rate-limit", str(int(min(rate, 5))), "-oJ", "arjun.json"]
+        args = ["arjun", "-u", t, "-t", "4" if preset_id == "aggressive" else "2", "--rate-limit", str(int(min(rate, 5))), "-oJ", "arjun.json"]
+    elif tool == "schemathesis":
+        b = find_schemathesis() or "schemathesis"
+        args = [b, "run", t, "--checks", "not_a_server_error,status_code_conformance", "--workers", "2" if preset_id == "aggressive" else "1", "--max-examples", "20" if preset_id == "aggressive" else "10"]
+    elif tool == "pynt":
+        b = find_pynt() or "pynt"
+        args = [b, "newman", "--collection", str(eff_opts.get("collection") or "postman_collection.json"), "--no-proxy-export"]
+    elif tool == "gcloud":
+        args = ["gcloud", "storage", "ls", t]
     elif tool == "bloodhound_python":
         from app.adapters.bloodhound_adapter import build_safe_bloodhound_python_command, find_bloodhound_python
         b = find_bloodhound_python() or "bloodhound-python"
-        args = build_safe_bloodhound_python_command(b, domain=t, collection_methods=str(options.get("collection_methods") or "DCOnly"), output_dir=".")
+        args = build_safe_bloodhound_python_command(b, domain=t, collection_methods=str(eff_opts.get("collection_methods") or "DCOnly"), output_dir=".")
     else:
         raise ValueError(f"Unsupported tool: {tool}")
 
+    if combined_extra:
+        args.extend(combined_extra)
+
     return {
         "tool": tool,
+        "preset": preset_id,
         "argv": args,
         "command_preview": format_command_display(args),
         "safety_enforced": True,

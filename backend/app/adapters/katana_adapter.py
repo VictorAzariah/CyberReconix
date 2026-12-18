@@ -269,7 +269,7 @@ class KatanaAdapter:
                 self.binary, target_url, depth=depth, rate_limit_rps=rate_limit_rps, proxy_url=proxy_url
             )
             import tempfile
-            with tempfile.TemporaryDirectory(prefix="cyberreconix_katana_") as tmpdir:
+            with tempfile.TemporaryDirectory(prefix="flawhawk_katana_") as tmpdir:
                 res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
             if res.exit_code == 0 and res.stdout.strip():
                 parsed = parse_katana_jsonl(res.stdout, target_host, target_origin=target_origin)

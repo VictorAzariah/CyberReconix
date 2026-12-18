@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Download, FileText } from 'lucide-react'
+import { CloudDownload, CloudUpload, Download, FileText, RefreshCw } from 'lucide-react'
 import { api } from '../api/client'
-import type { Project } from '../types'
+import type { GCloudStatus, Project } from '../types'
 
 export function ReportsPage({
   selectedProjectId,
@@ -14,8 +14,30 @@ export function ReportsPage({
   const [detail, setDetail] = useState<Project | null>(null)
   const [runId, setRunId] = useState('')
   const [moduleFilter, setModuleFilter] = useState('combined')
+  const [gcloud, setGcloud] = useState<GCloudStatus | null>(null)
+  const [bucketUri, setBucketUri] = useState('')
+  const [prefix, setPrefix] = useState('flawhawk-results')
+  const [gcpProject, setGcpProject] = useState('')
+  const [gcsEnabled, setGcsEnabled] = useState(false)
+  const [gcsObjects, setGcsObjects] = useState<string[]>([])
+  const [gcsMsg, setGcsMsg] = useState('')
+  const [gcsErr, setGcsErr] = useState('')
+
+  const loadGCloud = async () => {
+    try {
+      const s = await api.getGCloudStatus()
+      setGcloud(s)
+      setBucketUri(s.config?.bucket_uri || '')
+      setPrefix(s.config?.prefix || 'flawhawk-results')
+      setGcpProject(s.config?.gcp_project || s.active_project || '')
+      setGcsEnabled(Boolean(s.config?.enabled))
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
+    loadGCloud()
     api.listProjects().then((list) => {
       setProjects(list)
       if (!selectedProjectId && list[0]) onSelectProject(list[0].id)
@@ -138,6 +160,149 @@ export function ReportsPage({
           </div>
         </div>
       )}
+
+      {/* Opt-In Google Cloud Storage (gcloud) Export & Sync */}
+      <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+              <CloudUpload className="w-4 h-4 text-cyan-400" /> Google Cloud Storage (gcloud) Scan Result Export &amp; Fetch
+            </h2>
+            <p className="text-zinc-400">
+              Opt-in backup &amp; sync of redacted HTML/DOCX/PDF/JSON reports to your own authorized GCS bucket using local <code className="text-cyan-300">gcloud</code> / <code className="text-cyan-300">gsutil</code> CLI credentials.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadGCloud}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#101010] border border-zinc-800 text-zinc-300"
+          >
+            <RefreshCw className="w-3 h-3" /> Check gcloud Status
+          </button>
+        </div>
+
+        {gcloud && (
+          <div className="flex flex-wrap gap-3 text-[11px] p-2.5 rounded bg-[#050505] border border-zinc-800">
+            <span className={gcloud.installed ? 'text-emerald-300' : 'text-amber-300'}>
+              gcloud CLI: <strong>{gcloud.installed ? 'Installed' : 'Not Installed'}</strong>
+            </span>
+            <span className="text-zinc-400">
+              Account: <strong className="text-zinc-200">{gcloud.active_account || 'Not logged in (`gcloud auth login`)'}</strong>
+            </span>
+            {gcloud.install_hint && <span className="text-zinc-400">{gcloud.install_hint}</span>}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label className="flex items-center gap-2 text-zinc-200 p-2 rounded bg-[#050505] border border-zinc-800">
+            <input type="checkbox" checked={gcsEnabled} onChange={(e) => setGcsEnabled(e.target.checked)} />
+            Enable GCS Export
+          </label>
+          <input
+            value={bucketUri}
+            onChange={(e) => setBucketUri(e.target.value)}
+            placeholder="gs://my-flawhawk-reports"
+            className="md:col-span-2 p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+          />
+          <input
+            value={prefix}
+            onChange={(e) => setPrefix(e.target.value)}
+            placeholder="flawhawk-results"
+            className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              setGcsErr('')
+              setGcsMsg('')
+              try {
+                const updatedCfg = await api.updateGCloudConfig({ enabled: gcsEnabled, bucket_uri: bucketUri, prefix, gcp_project: gcpProject })
+                setGcloud((prev) => (prev ? { ...prev, config: updatedCfg } : prev))
+                setGcsMsg('Saved GCS configuration.')
+              } catch (e) {
+                setGcsErr((e as Error).message)
+              }
+            }}
+            className="px-3 py-1.5 rounded bg-[#101010] border border-zinc-700 text-zinc-200 hover:border-cyan-500"
+          >
+            Save Bucket Config
+          </button>
+          {selectedProjectId && (['html', 'docx', 'pdf', 'json'] as const).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              onClick={async () => {
+                setGcsErr('')
+                setGcsMsg('')
+                try {
+                  const res = await api.exportGCloud({
+                    project_id: selectedProjectId,
+                    format: fmt,
+                    bucket_uri: bucketUri || undefined,
+                    run_id: runId || undefined,
+                    module: moduleFilter !== 'combined' ? moduleFilter : undefined,
+                  })
+                  setGcsMsg(`Uploaded to ${res.destination_uri}`)
+                } catch (e) {
+                  setGcsErr((e as Error).message)
+                }
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-cyan-950/60 border border-cyan-600/60 text-cyan-300 uppercase"
+            >
+              <CloudUpload className="w-3 h-3" /> Upload {fmt} to GCS
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={async () => {
+              setGcsErr('')
+              setGcsMsg('')
+              try {
+                const res = await api.listGCloudObjects(bucketUri)
+                setGcsObjects(res.objects || [])
+                if (res.error) setGcsErr(res.error)
+                else setGcsMsg(`Found ${(res.objects || []).length} remote objects.`)
+              } catch (e) {
+                setGcsErr((e as Error).message)
+              }
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#101010] border border-zinc-700 text-zinc-200"
+          >
+            <CloudDownload className="w-3 h-3" /> List Remote Artifacts
+          </button>
+        </div>
+
+        {gcsErr && <div className="p-2 rounded bg-red-950/50 border border-red-800 text-red-200">{gcsErr}</div>}
+        {gcsMsg && <div className="p-2 rounded bg-emerald-950/40 border border-emerald-800 text-emerald-200">{gcsMsg}</div>}
+
+        {gcsObjects.length > 0 && (
+          <div className="space-y-1 max-h-40 overflow-auto p-2 rounded bg-[#050505] border border-zinc-800">
+            {gcsObjects.map((obj) => (
+              <div key={obj} className="flex items-center justify-between gap-2 font-mono text-[11px] text-zinc-300">
+                <span className="truncate">{obj}</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setGcsErr('')
+                    try {
+                      const dl = await api.fetchGCloudObject(obj)
+                      setGcsMsg(`Downloaded to ${dl.local_path}`)
+                    } catch (e) {
+                      setGcsErr((e as Error).message)
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded bg-[#101010] border border-zinc-700 text-cyan-300 shrink-0"
+                >
+                  Fetch Local
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

@@ -1,4 +1,4 @@
-"""Dependency container wiring CyberReconix core services."""
+"""Dependency container wiring FlawHawk core services."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from app.services.burp_service import BurpService
 from app.services.docker_service import DockerService
 from app.services.enterprise_intel import AssetRepository
 from app.services.findings_service import FindingsService
+from app.services.gcloud_service import GCloudSyncService
 from app.services.scan_orchestrator import ScanOrchestrator
 from app.services.updater import UpdaterService
 
@@ -67,3 +68,4 @@ class AppContainer:
         self.ai = AIService(self.db, self.vault)
         self.updater = UpdaterService(self.db)
         self.docker = DockerService()
+        self.gcloud = GCloudSyncService(self.db)

@@ -19,6 +19,8 @@ from app.models.schemas import (
     BruteForceModuleRequest,
     CloudScanRequest,
     IPValidationRequest,
+    ImportScanLaunchRequest,
+    ImportScanPreviewRequest,
     KatanaCrawlRequest,
     Mode1ScanRequest,
     Mode2ScanRequest,
@@ -32,6 +34,7 @@ from app.models.schemas import (
     URLValidationRequest,
     WapitiScanRequest,
 )
+from app.services.import_parsers import parse_imported_scan
 from app.services.validators import validate_ip_list, validate_port_records, validate_url_list
 
 router = APIRouter(prefix="/api", tags=["scans"])
@@ -99,7 +102,7 @@ async def api_prescan_checklist(request: Request) -> Dict[str, Any]:
         },
         {
             "id": "network_misconfig",
-            "tool": "cyberreconix_network_assessor",
+            "tool": "flawhawk_network_assessor",
             "name": "Network Service Posture (SSH / SMB / LDAP / FTP / SNMP / NFS / DNS)",
             "purpose": "Non-destructive protocol handshake & configuration checks across discovered ports.",
             "available": True,
@@ -112,7 +115,7 @@ async def api_prescan_checklist(request: Request) -> Dict[str, Any]:
         },
         {
             "id": "web_tls_assessor",
-            "tool": "cyberreconix_web_assessor",
+            "tool": "flawhawk_web_assessor",
             "name": "HTTP / TLS / Security Headers / CORS / CMS Hygiene",
             "purpose": "Inspect TLS ciphers/certs, HSTS/CSP, HTTP methods, cookies, and WordPress/Drupal exposure.",
             "available": True,
@@ -190,7 +193,7 @@ async def api_prescan_checklist(request: Request) -> Dict[str, Any]:
         },
         {
             "id": "auth_posture",
-            "tool": "cyberreconix_auth_posture",
+            "tool": "flawhawk_auth_posture",
             "name": "Authentication & XML-RPC Posture Check (No Password Brute-Force)",
             "purpose": "Check XML-RPC exposure and transport/cookie auth posture. Hydra/Medusa brute-forcing disabled.",
             "available": True,
@@ -208,45 +211,81 @@ async def api_prescan_checklist(request: Request) -> Dict[str, Any]:
 @router.post("/validate/ips")
 async def api_validate_ips(payload: IPValidationRequest, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
-    return validate_ip_list(
-        payload.raw_input,
-        scope_engine=c.scope_engine if payload.project_id else None,
-        project_id=payload.project_id,
-    )
+    try:
+        return validate_ip_list(
+            payload.raw_input,
+            scope_engine=c.scope_engine if payload.project_id else None,
+            project_id=payload.project_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/validate/ips/download")
 async def api_download_ip_validation(payload: IPValidationRequest, request: Request) -> JSONResponse:
     c = request.app.state.container
-    res = validate_ip_list(
-        payload.raw_input,
-        scope_engine=c.scope_engine if payload.project_id else None,
-        project_id=payload.project_id,
-    )
+    try:
+        res = validate_ip_list(
+            payload.raw_input,
+            scope_engine=c.scope_engine if payload.project_id else None,
+            project_id=payload.project_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return JSONResponse(
         content=res,
-        headers={"Content-Disposition": 'attachment; filename="cyberreconix_ip_validation.json"'},
+        headers={"Content-Disposition": 'attachment; filename="flawhawk_ip_validation.json"'},
     )
 
 
 @router.post("/validate/ports")
 async def api_validate_ports(payload: PortListValidationRequest, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
-    return validate_port_records(
-        payload.raw_input,
-        scope_engine=c.scope_engine if payload.project_id else None,
-        project_id=payload.project_id,
-    )
+    try:
+        return validate_port_records(
+            payload.raw_input,
+            scope_engine=c.scope_engine if payload.project_id else None,
+            project_id=payload.project_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/validate/urls")
 async def api_validate_urls(payload: URLValidationRequest, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
-    return validate_url_list(
-        payload.raw_input,
-        scope_engine=c.scope_engine if payload.project_id else None,
-        project_id=payload.project_id,
-    )
+    try:
+        return validate_url_list(
+            payload.raw_input,
+            scope_engine=c.scope_engine if payload.project_id else None,
+            project_id=payload.project_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/scans/import/preview")
+async def api_preview_imported_scan(payload: ImportScanPreviewRequest, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        c.orchestrator._require_valid_project(payload.project_id)
+        return parse_imported_scan(
+            payload.raw_content,
+            fmt=payload.format,
+            scope_engine=c.scope_engine,
+            project_id=payload.project_id,
+        )
+    except (ValueError, KeyError, LookupError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/scans/import/launch")
+async def api_launch_imported_scan(payload: ImportScanLaunchRequest, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        return c.orchestrator.launch_imported_scan_followup(payload)
+    except (ValueError, KeyError, LookupError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/scans/mode1")

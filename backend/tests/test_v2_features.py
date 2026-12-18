@@ -1,5 +1,5 @@
 """
-CyberReconix 2.0 Comprehensive Feature Test Matrix:
+FlawHawk 2.0 Comprehensive Feature Test Matrix:
 - Risk-Based Scanning (`LOW` / `MEDIUM` / `HIGH` real commands & approval guards)
 - JS & TS Deep Analyzer + Entropy Secret Validation & SourceMaps
 - Dedicated API Security Assessment Module (OpenAPI / Postman / WSDL + BOLA + Kiterunner)
@@ -421,16 +421,17 @@ def test_burp_history_and_local_ai_only_privacy_mode(tmp_path):
         hist = client.get(f"/api/burp/history?project_id={proj_id}").json()
         assert len(hist) == 1 and hist[0]["url"] == "http://127.0.0.1/test"
 
-        # If local Ollama daemon is actually reachable on 127.0.0.1:11434, verify live local inference cleanly
+        # If local Ollama daemon is actually reachable on 127.0.0.1:11435 / 11434, verify live local inference cleanly
         priv = client.get("/api/ai/status").json()
         assert priv["local_ai_only"] is True and priv["cloud_ai_blocked"] is True
         if priv.get("ollama_running") and priv.get("ollama_models"):
-            chosen_model = priv["ollama_models"][0]
+            models = priv["ollama_models"]
+            chosen_model = next((m for m in models if "2b" in m.lower()), models[0])
             client.put("/api/ai/config", json={
                 "master_ai_disabled": False,
                 "local_ai_only": True,
                 "provider": "ollama",
-                "ollama_url": "http://127.0.0.1:11434",
+                "ollama_url": priv.get("ollama_url") or "http://127.0.0.1:11434",
                 "ollama_model": chosen_model,
             })
             live_ai = client.post("/api/ai/analyze", json={

@@ -1,41 +1,40 @@
-# CyberReconix v2.0.0
+# FlawHawk v2.1.0
 
-**Unified Security Assessment and Penetration Testing Platform**
+**Automated Vulnerability Assessment — Find the Flaw. Prove the Risk.**
 
-CyberReconix (`v2.0.0`) is a self-hosted automated attack-surface discovery, web/API/network vulnerability assessment, and evidence-backed VAPT reporting platform. Designed primarily for deterministic, AI-optional operation across **Windows**, **Kali Linux / WSL2**, and **Docker Compose**, it pairs conservative scope enforcement and rate governance with optional strictly-local AI triage.
+FlawHawk (`v2.1.0`) is a self-hosted automated attack-surface discovery, web/API/network/cloud vulnerability assessment, and evidence-backed VAPT reporting platform. Built across **Windows**, **Kali Linux / WSL2**, and **Docker Compose**, it pairs conservative scope enforcement, rate governance, and deterministic vulnerability analysis with built-in local AI inference (`qwen3.5:2b` via Ollama).
 
 > [!IMPORTANT]
-> CyberReconix enforces strict scope allowlists, exclusions, testing windows, rate governance, and safety guardrails before every tool invocation. Destructive SQLMap options (`--dump`, `--os-shell`), DoS/exploit Nuclei tags, automated credential brute-forcing (`Hydra`, `Medusa`), and unsolicited third-party crawling remain disabled or explicitly approval-gated.
+> FlawHawk enforces strict scope allowlists, exclusions, testing windows, rate governance, and safety guardrails before every tool invocation. Destructive SQLMap options (`--dump`, `--os-shell`), DoS/exploit Nuclei tags, automated credential brute-forcing (`Hydra`, `Medusa`), raw multi-wordlist HTTP POST Intruder/attack-payload spraying, and unsolicited third-party crawling remain disabled.
 
-## What's New in v2.0.0
+## What's New in v2.1.0
 
-- **Risk-Based Scanning (`LOW` / `MEDIUM` / `HIGH`)**: Distinct execution profiles change actual Nmap timing/NSE scripts, Nuclei template modes (`LOW` safe tags vs `MEDIUM` `nuclei -u` with safe exclusions vs `HIGH` approval-gated intensive coverage), Kiterunner/SQLi activation, and concurrency across Network, Web, API, Cloud, and Red Team modules.
-- **Dedicated API Security Assessment Module**: Independent discovery (`OpenAPI v2/v3`, `Postman v2.x`, `WSDL XML`, JS endpoint fusion, and `Kiterunner` with built-in API prober fallback) plus OWASP API Top 10 posture testing (unauthenticated access, JWT header inspection, rate-limit headers, verbose errors, and dual-identity BOLA/BFLA comparison).
-- **JavaScript & TypeScript Deep Analyzer**: Crawls in-scope `.js`/`.ts`/minified bundles and `.js.map` source maps; deduplicates API routes/methods/parameters; detects internal URLs and weak client crypto; and separates confirmed secrets from placeholder false positives using Shannon entropy + provider pattern rules.
-- **SQLMap + Ghauri Non-Destructive Integration**: Preferred engine selector (`auto`, `sqlmap`, `ghauri`) with `--level=1 --risk=1` safety guardrails and automatic `SQLMap -> Ghauri` compatibility fallback logging.
-- **CVE Version Intelligence**: Normalizes Nmap CPEs and web server banners, evaluates distributor backport suffixes (`Ubuntu`, `Debian`, `el8/el9`, `Alpine`) to assign calibrated confidence (`confirmed`, `likely_affected`, `potentially_affected`), and caches advisories offline (`cve_intel_cache`).
-- **Optional BloodHound & `bloodhound-python` AD Recon**: Authorization-gated AD collection and BloodHound ZIP/JSON import (`Kerberoastable`, `AS-REP Roastable`, `Unconstrained Delegation`) without auto-starting Neo4j services.
-- **Edition-Aware Burp Suite Bridge & HTTP History**: Distinguishes Community proxy workflows from Professional REST `v0.1` active scans, start/stop controls, HTTP history persistence (`burp_http_history`), and issue correlation.
-- **WPScan API Key Vault**: Encrypted OS credential storage (`SecretVault`), masked UI controls with validation, and strict redaction from all logs and reports.
-- **Local AI Only Privacy Mode**: Default-enabled privacy lock preventing accidental external cloud transmission while supporting local Ollama / `qwen3.5:2b` inference and specialized `analyze_http`, `analyze_js`, `suggest_next_steps`, and `false_positive_check` prompts.
-- **Dark Default & High-Contrast Light Mode**: Modern dark security UI (`#000000`) by default with a persistent Light Mode toggle in the sidebar, plus live subprocess `PID` / `RAM (MB)` / `CPU (%)` telemetry, Historical Scan Diffs, Scheduled Scans, and 20-field module-scoped HTML / DOCX / PDF reports.
+- **Complete FlawHawk Brand & CLI Identity (`flawhawk`)**: Unified **FlawHawk** branding, perched-hawk SVG emblem, colorful CLI ASCII art banner, updated `setup.py` / `pyproject.toml` / Docker assets (`flawhawk-*`), and automatic `frontend/dist` build support on `python setup.py install` / `pip install .`.
+- **Inbuilt Docker Ollama & `qwen3.5:2b` Local Inference**: `docker compose up -d --build` automatically provisions `flawhawk-ollama` (mapped to `127.0.0.1:11435` to avoid colliding with host `11434`) plus `ollama-init` to pre-pull `qwen3.5:2b` into `ollama_data` with `Local AI Only` privacy mode active by default.
+- **Nmap (`-oN`/`-oX`/`-oG`) & Nessus (`.csv`/`.nessus`) Import Follow-Up**: New Network Assessment sub-tab + `/api/scans/import/{preview,launch}` endpoints filter imported hosts against project scope, import existing findings, detect non-standard web ports, and execute follow-up Nuclei, PathPlunderer, Katana, and 25+ protocol checks.
+- **Specific CVE Testing (`Nuclei -id CVE-YYYY-NNNN`) & Ready-Made Command Presets**: Run targeted CVE verification across Mode 1, Mode 2, Deep Network Audit, and Import Follow-up, plus one-click **Light / Normal / Aggressive / `--wayback` / `cve_lookup`** presets with validated optional flags (`GET /api/tools/presets`).
+- **Expanded API & Cloud Integrations (`routes.kite`, `Schemathesis`, `Pynt`, `Arjun`, `gcloud`)**: Bundled `wordlists/kiterunner/routes.kite` and `routes-small.kite` (**76 total wordlists**), SHA-256 verified Kiterunner `v1.0.2`, `Schemathesis` OpenAPI auditing, isolated `pyntcli` CLI support (`.venv_pynt` / `/opt/pynt-venv`), `Arjun`, and opt-in `gcloud storage` report export/fetch (`44` registered tools).
+- **Bug & Reliability Fixes**:
+  - Replaced `psycopg` empty-`project_id` HTTP `500` errors across all scan endpoints with clear HTTP `400` project validation (`_require_valid_project`).
+  - Always report open TCP Telnet listeners (`CWE-319`), even when no banner bytes are returned (`probe_telnet_banner`).
+  - Fixed Windows `setup.py install` web UI `404` and fixed Windows CP1252 `UnicodeEncodeError` in bundled **PathPlunderer** directory discovery (`path_discovery.py`).
 
 ## Three Verified Installation Modes
 
 ### 1. Docker Compose (Recommended)
 ```powershell
-git clone https://github.com/VictorAzariah/CyberReconix.git cyberreconix
-cd cyberreconix
+git clone https://github.com/VictorAzariah/FlawHawk.git flawhawk
+cd flawhawk
 docker compose up -d --build
 # Open http://127.0.0.1:3000
 ```
-Includes 8 modular containers (`postgres`, `redis`, `backend`, `frontend`, `worker-orchestrator`, `worker-network` with `CAP_NET_RAW`/`CAP_NET_ADMIN`, `worker-web`, `worker-cloud`) plus optional `--profile ai` (`ollama`).
+Includes 9 persistent containers (`postgres`, `redis`, `backend`, `frontend`, `worker-orchestrator`, `worker-network` with `CAP_NET_RAW`/`CAP_NET_ADMIN`, `worker-web`, `worker-cloud`, `ollama` on `127.0.0.1:11435`) plus `ollama-init` to pre-pull `qwen3.5:2b`.
 
 ### 2. Direct Python Execution
 ```powershell
 .\scripts\install_windows.ps1
-.\.venv\Scripts\python.exe cyberreconix.py --open-browser
-# Or: .\.venv\Scripts\python.exe -m cyberreconix --open-browser
+.\.venv\Scripts\python.exe flawhawk.py --open-browser
+# Or: .\.venv\Scripts\python.exe -m flawhawk --open-browser
 # Open http://127.0.0.1:8742
 ```
 
@@ -43,8 +42,8 @@ Includes 8 modular containers (`postgres`, `redis`, `backend`, `frontend`, `work
 ```powershell
 python -m pip install -r requirements.txt
 python -m pip install . --no-build-isolation
-cyberreconix --doctor
-cyberreconix --start --open-browser
+flawhawk --doctor
+flawhawk --start --open-browser
 ```
 
 ## Interface Preview
@@ -53,28 +52,32 @@ cyberreconix --start --open-browser
 | --- | --- |
 | ![Overview](docs/screenshots/overview.png) | ![Light Mode](docs/screenshots/light-mode.png) |
 
-| Web Assessment & Risk Profiles | Dedicated API Security Module |
+| Network Import (`-oN` / `.csv`) & Specific CVE | Web Assessment & Command Presets |
 | --- | --- |
-| ![Web Assessment](docs/screenshots/new-scan.png) | ![API Assessment](docs/screenshots/api-assessment.png) |
+| ![Network Import](docs/screenshots/network-import.png) | ![Web Assessment](docs/screenshots/new-scan.png) |
 
-| Tool Manager (41 Tools) & WPScan Vault | Evidence & Forensic Artifacts |
+| Dedicated API Security (`routes.kite` / Schemathesis / Pynt) | Reports & `gcloud` GCS Export |
 | --- | --- |
-| ![Tool Manager](docs/screenshots/tool-manager.png) | ![Evidence](docs/screenshots/evidence.png) |
+| ![API Assessment](docs/screenshots/api-assessment.png) | ![Reports](docs/screenshots/reports.png) |
 
-| AI Assistant & Local Privacy Mode | Settings, Schedules & Updater |
+| Tool Manager (44 Tools) & Docker Cluster | AI Assistant (`qwen3.5:2b` Local Mode) |
 | --- | --- |
-| ![AI Assistant](docs/screenshots/ai-assistant.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Tool Manager](docs/screenshots/tool-manager.png) | ![AI Assistant](docs/screenshots/ai-assistant.png) |
+
+| Evidence & Artifacts | Settings, Backups & Updater |
+| --- | --- |
+| ![Evidence](docs/screenshots/evidence.png) | ![Settings](docs/screenshots/settings.png) |
 
 ## Quick Lifecycle & Backup Commands
 
 ```powershell
-cyberreconix --version
-cyberreconix --doctor
-cyberreconix --check-tool-status
-cyberreconix --backup --label pre_upgrade
-cyberreconix --restore <archive.zip> --yes
-cyberreconix --update
-cyberreconix --update-tools
+flawhawk --version
+flawhawk --doctor
+flawhawk --check-tool-status
+flawhawk --backup --label pre_upgrade
+flawhawk --restore <archive.zip> --yes
+flawhawk --update
+flawhawk --update-tools
 ```
 
 ## Documentation

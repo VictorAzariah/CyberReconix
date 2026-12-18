@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, CheckSquare, HelpCircle, ShieldAlert, Terminal } from 'lucide-react'
+import { AlertTriangle, CheckSquare, HelpCircle, ShieldAlert, Sliders, Terminal } from 'lucide-react'
 import { api } from '../api/client'
-import type { ChecklistItem, Project, RiskLevel, RiskPlanSummary, ScanProfile } from '../types'
+import type { ChecklistItem, Project, RiskLevel, RiskPlanSummary, ScanProfile, ToolPresetItem } from '../types'
+
+export function NoProjectBanner({ selectedProjectId }: { selectedProjectId: string }) {
+  if (selectedProjectId) return null
+  return (
+    <div className="p-3 rounded-lg border border-amber-700/70 bg-amber-950/35 text-amber-200 text-xs flex items-center gap-2">
+      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+      <span>
+        Create or select an authorized assessment <strong>Project</strong> above before validating targets or launching a scan.
+      </span>
+    </div>
+  )
+}
 
 export function ProjectProfileToolbar({
   selectedProjectId,
@@ -130,7 +142,7 @@ export function PreScanChecklistPanel({
                         onClick={(e) => {
                           e.preventDefault()
                           e.stopPropagation()
-                          onOpenHelp(item.tool.replace('cyberreconix_', ''))
+                          onOpenHelp(item.tool.replace('flawhawk_', ''))
                         }}
                         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#101010] border border-zinc-700 text-cyan-300 hover:border-cyan-500 text-[10px]"
                         title="Open tool help"
@@ -239,6 +251,127 @@ export function RiskSelectorPanel({
   )
 }
 
+export function ToolPresetOverrideBox({
+  tools,
+  selectedProjectId,
+  defaultTarget = '127.0.0.1',
+  customToolArgs,
+  onChangeCustomToolArgs,
+  onOpenHelp,
+}: {
+  tools: string[]
+  selectedProjectId: string
+  defaultTarget?: string
+  customToolArgs: Record<string, string>
+  onChangeCustomToolArgs: (next: Record<string, string>) => void
+  onOpenHelp?: (tool: string) => void
+}) {
+  const [presetsMap, setPresetsMap] = useState<Record<string, ToolPresetItem[]>>({})
+  const [activeTool, setActiveTool] = useState(tools[0] || 'nmap')
+  const [previewOut, setPreviewOut] = useState('')
+  const [previewErr, setPreviewErr] = useState('')
+
+  useEffect(() => {
+    api.getToolPresets().then((r) => setPresetsMap(r.presets || {})).catch(() => {})
+  }, [])
+
+  const toolPresets = presetsMap[activeTool] || []
+
+  const runPreview = async (presetId: string, argsOverride?: string) => {
+    setPreviewErr('')
+    try {
+      const res = await api.previewCommand({
+        tool: activeTool,
+        project_id: selectedProjectId || undefined,
+        target: defaultTarget,
+        preset: presetId,
+        custom_args: argsOverride ?? (customToolArgs[activeTool] || ''),
+        options: {},
+      })
+      setPreviewOut(res.command_preview)
+    } catch (e) {
+      setPreviewErr((e as Error).message)
+    }
+  }
+
+  return (
+    <div className="p-3.5 rounded-lg bg-[#050505] border border-zinc-800/90 space-y-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
+          <Sliders className="w-3.5 h-3.5 text-cyan-400" /> Optional Ready-Made Command Presets &amp; Custom Tool Flags
+        </span>
+        <div className="flex flex-wrap gap-1">
+          {tools.map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setActiveTool(t)}
+              className={`px-2 py-0.5 rounded border text-[11px] font-mono ${
+                activeTool === t
+                  ? 'bg-cyan-950/60 border-cyan-500 text-cyan-300'
+                  : 'bg-[#101010] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {t}{customToolArgs[t] ? ' *' : ''}
+            </button>
+          ))}
+          {onOpenHelp && (
+            <button
+              type="button"
+              onClick={() => onOpenHelp(activeTool === 'endpointgalaxy' ? 'endpoint_galaxy' : activeTool)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#101010] border border-zinc-700 text-[11px] text-cyan-300"
+            >
+              <HelpCircle className="w-3 h-3" /> Help
+            </button>
+          )}
+        </div>
+      </div>
+
+      {toolPresets.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {toolPresets.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              title={p.description}
+              onClick={() => {
+                const joined = p.extra_args.join(' ')
+                onChangeCustomToolArgs({ ...customToolArgs, [activeTool]: joined })
+                runPreview(p.id, joined)
+              }}
+              className="px-2.5 py-1 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-800 hover:border-cyan-600/60 text-[11px] text-zinc-200"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <input
+          value={customToolArgs[activeTool] || ''}
+          onChange={(e) => onChangeCustomToolArgs({ ...customToolArgs, [activeTool]: e.target.value })}
+          placeholder={`Optional ${activeTool} flags (e.g. --wayback, -sV, -id CVE-2024-6387; DoS/exploit flags blocked)`}
+          className="flex-1 min-w-[220px] p-2 rounded bg-[#0A0A0A] border border-zinc-800 font-mono text-zinc-100"
+        />
+        <button
+          type="button"
+          onClick={() => runPreview('custom')}
+          className="px-3 py-1.5 rounded bg-[#101010] border border-zinc-700 text-cyan-300 hover:border-cyan-500"
+        >
+          Validate Command
+        </button>
+      </div>
+      {previewErr && <div className="text-red-400">{previewErr}</div>}
+      {previewOut && (
+        <pre className="p-2 rounded bg-[#0A0A0A] border border-zinc-800 font-mono text-[11px] text-cyan-300 whitespace-pre-wrap break-all">
+          {previewOut}
+        </pre>
+      )}
+    </div>
+  )
+}
+
 export function CommandPreviewPanel({
   selectedProjectId,
   defaultTool = 'nmap',
@@ -252,34 +385,95 @@ export function CommandPreviewPanel({
 }) {
   const [cmdTool, setCmdTool] = useState(defaultTool)
   const [cmdTarget, setCmdTarget] = useState(defaultTarget)
+  const [presetId, setPresetId] = useState('normal')
+  const [customArgs, setCustomArgs] = useState('')
+  const [presetsMap, setPresetsMap] = useState<Record<string, ToolPresetItem[]>>({})
   const [cmdPreview, setCmdPreview] = useState('')
   const [err, setErr] = useState('')
 
+  useEffect(() => {
+    api.getToolPresets().then((r) => setPresetsMap(r.presets || {})).catch(() => {})
+  }, [])
+
+  const toolPresets = presetsMap[cmdTool] || []
+
+  const runPreview = async (nextPreset = presetId, nextCustom = customArgs) => {
+    setErr('')
+    try {
+      const res = await api.previewCommand({
+        tool: cmdTool,
+        project_id: selectedProjectId || undefined,
+        target: cmdTarget,
+        preset: nextPreset,
+        custom_args: nextCustom,
+        options: {},
+      })
+      setCmdPreview(res.command_preview)
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+  }
+
   return (
     <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-4 space-y-3 text-xs">
-      <div className="flex items-center gap-2 font-semibold text-zinc-200">
-        <Terminal className="w-4 h-4 text-cyan-400" /> Validated Custom Tool Command Builder
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-semibold text-zinc-200">
+          <Terminal className="w-4 h-4 text-cyan-400" /> Validated Custom Tool Command Builder
+        </div>
+        {toolPresets.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {toolPresets.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                title={p.description}
+                onClick={() => {
+                  const joined = p.extra_args.join(' ')
+                  setPresetId(p.id)
+                  setCustomArgs(joined)
+                  runPreview(p.id, joined)
+                }}
+                className={`px-2 py-0.5 rounded border text-[11px] ${
+                  presetId === p.id
+                    ? 'bg-cyan-950/60 border-cyan-500 text-cyan-300'
+                    : 'bg-[#101010] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="flex flex-wrap gap-2">
         <select
           value={cmdTool}
-          onChange={(e) => setCmdTool(e.target.value)}
+          onChange={(e) => {
+            setCmdTool(e.target.value)
+            setPresetId('normal')
+            setCustomArgs('')
+          }}
           className="p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100"
         >
           <option value="nmap">Nmap</option>
           <option value="pathplunderer">PathPlunderer</option>
           <option value="endpointgalaxy">EndpointGalaxy</option>
-          <option value="nuclei">Nuclei (Safe Tags)</option>
+          <option value="nuclei">Nuclei (Safe / Standard / CVE)</option>
           <option value="katana">Katana</option>
           <option value="wapiti">Wapiti (Safe Profile)</option>
           <option value="offat">OWASP OFFAT</option>
           <option value="httpx">httpx</option>
           <option value="whatweb">WhatWeb</option>
+          <option value="nikto">Nikto</option>
+          <option value="testssl">testssl.sh</option>
           <option value="sqlmap">SQLMap (Non-Destructive)</option>
           <option value="ghauri">Ghauri (SQLi Engine)</option>
-          <option value="kiterunner">Kiterunner (API Routes)</option>
+          <option value="kiterunner">Kiterunner (routes.kite)</option>
           <option value="arjun">Arjun (Parameters)</option>
+          <option value="schemathesis">Schemathesis (OpenAPI Audit)</option>
+          <option value="pynt">Pynt (API Security)</option>
           <option value="bloodhound_python">BloodHound Python</option>
+          <option value="gcloud">gcloud Storage Sync</option>
           <option value="ssh_audit">ssh-audit</option>
           <option value="sslscan">sslscan</option>
           <option value="dnsx">dnsx</option>
@@ -302,23 +496,16 @@ export function CommandPreviewPanel({
           value={cmdTarget}
           onChange={(e) => setCmdTarget(e.target.value)}
           placeholder="Target"
+          className="flex-1 min-w-[160px] p-2 rounded bg-[#101010] border border-zinc-800 font-mono text-zinc-100"
+        />
+        <input
+          value={customArgs}
+          onChange={(e) => setCustomArgs(e.target.value)}
+          placeholder="Optional flags (e.g. --wayback, -sV -sC, -id CVE-2024-6387)"
           className="flex-1 min-w-[200px] p-2 rounded bg-[#101010] border border-zinc-800 font-mono text-zinc-100"
         />
         <button
-          onClick={async () => {
-            setErr('')
-            try {
-              const res = await api.previewCommand({
-                tool: cmdTool,
-                project_id: selectedProjectId || undefined,
-                target: cmdTarget,
-                options: {},
-              })
-              setCmdPreview(res.command_preview)
-            } catch (e) {
-              setErr((e as Error).message)
-            }
-          }}
+          onClick={() => runPreview()}
           className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 border border-cyan-600/50 text-cyan-300 font-medium"
         >
           Preview Validated Command

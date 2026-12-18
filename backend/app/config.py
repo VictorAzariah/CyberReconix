@@ -9,9 +9,10 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-APP_NAME = "CyberReconix"
-APP_VERSION = "2.0.0"
-APP_TAGLINE = "Unified Security Assessment and Penetration Testing Platform"
+APP_NAME = "FlawHawk"
+APP_VERSION = "2.1.0"
+APP_TAGLINE = "Find the Flaw. Prove the Risk."
+APP_SUBTITLE = "Automated Vulnerability Assessment"
 
 _APP_DIR = Path(__file__).resolve().parent
 _CANDIDATE_SRC_ROOT = _APP_DIR.parents[1]
@@ -25,21 +26,40 @@ BACKEND_ROOT = _CANDIDATE_SRC_ROOT / "backend" if _IS_SOURCE_CHECKOUT else _APP_
 VENDOR_ROOT = BACKEND_ROOT / "vendor"
 
 
-def _resolve_resource_dir(env_var: str, src_rel: Path, pkg_rel: Path) -> Path:
-    env_val = os.environ.get(env_var, "").strip()
+def _env_or_legacy(primary: str, legacy: str, default: str = "") -> str:
+    val = os.environ.get(primary, "").strip()
+    if val:
+        return val
+    leg = os.environ.get(legacy, "").strip()
+    return leg if leg else default
+
+
+def _resolve_resource_dir(env_var: str, legacy_env: str, src_rel: Path, pkg_rel: Path) -> Path:
+    env_val = _env_or_legacy(env_var, legacy_env)
     if env_val:
         return Path(env_val).resolve()
-    if _IS_SOURCE_CHECKOUT and (_CANDIDATE_SRC_ROOT / src_rel).is_dir():
-        return (_CANDIDATE_SRC_ROOT / src_rel).resolve()
-    if (_PKG_DATA_DIR / pkg_rel).is_dir():
-        return (_PKG_DATA_DIR / pkg_rel).resolve()
-    return (_CANDIDATE_SRC_ROOT / src_rel).resolve()
+    app_str = str(_APP_DIR).lower()
+    in_site_pkgs = "site-packages" in app_str or "dist-packages" in app_str
+    candidates = (
+        [_PKG_DATA_DIR / pkg_rel, Path(sys.prefix) / "share" / "flawhawk" / pkg_rel, _CANDIDATE_SRC_ROOT / src_rel]
+        if in_site_pkgs
+        else [_CANDIDATE_SRC_ROOT / src_rel, _PKG_DATA_DIR / pkg_rel, Path(sys.prefix) / "share" / "flawhawk" / pkg_rel]
+    )
+    for cand in candidates:
+        try:
+            if cand.is_dir():
+                return cand.resolve()
+        except OSError:
+            continue
+    return (_PKG_DATA_DIR / pkg_rel if in_site_pkgs else _CANDIDATE_SRC_ROOT / src_rel).resolve()
 
 
-FRONTEND_DIST_DIR = _resolve_resource_dir("CYBERRECONIX_FRONTEND_DIR", Path("frontend") / "dist", Path("frontend") / "dist")
-WORDLISTS_DIR = _resolve_resource_dir("CYBERRECONIX_WORDLISTS_DIR", Path("wordlists"), Path("wordlists"))
+FRONTEND_DIST_DIR = _resolve_resource_dir("FLAWHAWK_FRONTEND_DIR", "CYBERRECONIX_FRONTEND_DIR", Path("frontend") / "dist", Path("frontend") / "dist")
+WORDLISTS_DIR = _resolve_resource_dir("FLAWHAWK_WORDLISTS_DIR", "CYBERRECONIX_WORDLISTS_DIR", Path("wordlists"), Path("wordlists"))
 PATHPLUNDERER_WORDLISTS_DIR = WORDLISTS_DIR / "pathplunderer"
+KITERUNNER_WORDLISTS_DIR = WORDLISTS_DIR / "kiterunner"
 DEFAULT_PATHPLUNDERER_COMMON = PATHPLUNDERER_WORDLISTS_DIR / "common.txt"
+DEFAULT_KITERUNNER_ROUTES = KITERUNNER_WORDLISTS_DIR / "routes.kite"
 DEFAULT_SAFE_WORDLIST = WORDLISTS_DIR / "common_paths_safe.txt"
 
 # Ensure bundled PathPlunderer and EndpointGalaxy packages are importable in direct Python / source mode
@@ -50,13 +70,16 @@ for _vp in (VENDOR_ROOT / "pathplunderer", VENDOR_ROOT / "endpointgalaxy"):
 _DEFAULT_DATA_DIR = (
     (_CANDIDATE_SRC_ROOT / "data")
     if (_IS_SOURCE_CHECKOUT and "site-packages" not in str(_APP_DIR).lower() and "dist-packages" not in str(_APP_DIR).lower())
-    else (Path.home() / ".cyberreconix" / "data")
+    else (Path.home() / ".flawhawk" / "data")
 )
-DATA_DIR = Path(os.environ.get("CYBERRECONIX_DATA_DIR", str(_DEFAULT_DATA_DIR))).resolve()
-DB_PATH = Path(os.environ.get("CYBERRECONIX_DB_PATH", str(DATA_DIR / "cyberreconix.db"))).resolve()
-DATABASE_URL = os.environ.get("CYBERRECONIX_DATABASE_URL", "").strip()
-REDIS_URL = os.environ.get("CYBERRECONIX_REDIS_URL", "").strip()
-DOCKER_MODE = bool(DATABASE_URL or REDIS_URL or os.environ.get("CYBERRECONIX_DOCKER", "").lower() in ("1", "true", "yes"))
+DATA_DIR = Path(_env_or_legacy("FLAWHAWK_DATA_DIR", "CYBERRECONIX_DATA_DIR", str(_DEFAULT_DATA_DIR))).resolve()
+_default_db = DATA_DIR / "flawhawk.db"
+if not _default_db.exists() and (DATA_DIR / "cyberreconix.db").is_file():
+    _default_db = DATA_DIR / "cyberreconix.db"
+DB_PATH = Path(_env_or_legacy("FLAWHAWK_DB_PATH", "CYBERRECONIX_DB_PATH", str(_default_db))).resolve()
+DATABASE_URL = _env_or_legacy("FLAWHAWK_DATABASE_URL", "CYBERRECONIX_DATABASE_URL")
+REDIS_URL = _env_or_legacy("FLAWHAWK_REDIS_URL", "CYBERRECONIX_REDIS_URL")
+DOCKER_MODE = bool(DATABASE_URL or REDIS_URL or _env_or_legacy("FLAWHAWK_DOCKER", "CYBERRECONIX_DOCKER").lower() in ("1", "true", "yes"))
 
 LOGS_DIR = DATA_DIR / "task_logs"
 EVIDENCE_DIR = DATA_DIR / "evidence"
@@ -64,7 +87,7 @@ SCREENSHOTS_DIR = DATA_DIR / "screenshots"
 REPORTS_DIR = DATA_DIR / "reports"
 BACKUPS_DIR = DATA_DIR / "backups"
 SECRETS_PATH = DATA_DIR / "secrets.vault"
-PID_FILE_PATH = DATA_DIR / "cyberreconix.pid"
+PID_FILE_PATH = DATA_DIR / "flawhawk.pid"
 
 
 def detect_install_mode() -> str:
@@ -77,9 +100,9 @@ def detect_install_mode() -> str:
         return "direct_python"
     return "pip_package"
 
-DEFAULT_HOST = os.environ.get("CYBERRECONIX_HOST", "127.0.0.1")
-DEFAULT_PORT = int(os.environ.get("CYBERRECONIX_PORT", "8742"))
-DEFAULT_GITHUB_REPO = os.environ.get("CYBERRECONIX_GITHUB_REPO", "VictorAzariah/CyberReconix")
+DEFAULT_HOST = os.environ.get("FLAWHAWK_HOST", "127.0.0.1")
+DEFAULT_PORT = int(os.environ.get("FLAWHAWK_PORT", "8742"))
+DEFAULT_GITHUB_REPO = os.environ.get("FLAWHAWK_GITHUB_REPO", "VictorAzariah/FlawHawk")
 
 DEFAULT_UDP_PORTS = [53, 67, 68, 69, 123, 137, 138, 161, 162, 500, 1900, 5353]
 
@@ -127,19 +150,24 @@ def get_os_info() -> Dict[str, str]:
 
 
 def list_available_wordlists() -> List[Dict[str, object]]:
-    """Enumerate bundled PathPlunderer and CyberReconix wordlists."""
+    """Enumerate bundled PathPlunderer, Kiterunner, and FlawHawk wordlists."""
     items: List[Dict[str, object]] = []
-    for base_label, folder in (("pathplunderer", PATHPLUNDERER_WORDLISTS_DIR), ("builtin", WORDLISTS_DIR)):
+    for base_label, folder, patterns in (
+        ("pathplunderer", PATHPLUNDERER_WORDLISTS_DIR, ("*.txt",)),
+        ("kiterunner", KITERUNNER_WORDLISTS_DIR, ("*.kite", "*.txt")),
+        ("builtin", WORDLISTS_DIR, ("*.txt",)),
+    ):
         if not folder.is_dir():
             continue
-        for p in sorted(folder.glob("*.txt")):
-            if p.is_file():
-                items.append({
-                    "name": p.name,
-                    "source": base_label,
-                    "path": str(p.resolve()),
-                    "size_bytes": p.stat().st_size,
-                })
+        for pat in patterns:
+            for p in sorted(folder.glob(pat)):
+                if p.is_file():
+                    items.append({
+                        "name": p.name,
+                        "source": base_label,
+                        "path": str(p.resolve()),
+                        "size_bytes": p.stat().st_size,
+                    })
     return items
 
 

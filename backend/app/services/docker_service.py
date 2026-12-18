@@ -20,7 +20,7 @@ def get_system_resources() -> Dict[str, Any]:
 
 
 class DockerService:
-    """Queries Docker Engine for CyberReconix containers, health checks, logs, and worker restarts."""
+    """Queries Docker Engine for FlawHawk containers, health checks, logs, and worker restarts."""
 
     def _client(self):
         import docker
@@ -31,9 +31,9 @@ class DockerService:
         try:
             client = self._client()
             client.ping()
-            containers = client.containers.list(all=True, filters={"label": "com.cyberreconix.service"})
+            containers = client.containers.list(all=True, filters={"label": "com.flawhawk.service"})
             if not containers:
-                containers = [c for c in client.containers.list(all=True) if "cyberreconix" in c.name.lower()]
+                containers = [c for c in client.containers.list(all=True) if "flawhawk" in c.name.lower()]
             items: List[Dict[str, Any]] = []
             for c in containers:
                 state = c.attrs.get("State") or {}
@@ -46,7 +46,7 @@ class DockerService:
                 items.append({
                     "id": c.short_id,
                     "name": c.name,
-                    "service": (c.labels or {}).get("com.cyberreconix.service") or c.name,
+                    "service": (c.labels or {}).get("com.flawhawk.service") or c.name,
                     "status": c.status,
                     "health": health,
                     "image": img_name,
@@ -71,8 +71,8 @@ class DockerService:
         try:
             client = self._client()
             container = client.containers.get(container_name)
-            if "cyberreconix" not in container.name.lower() and not (container.labels or {}).get("com.cyberreconix.service"):
-                raise PermissionError("Refusing access to non-CyberReconix container.")
+            if "flawhawk" not in container.name.lower() and not (container.labels or {}).get("com.flawhawk.service"):
+                raise PermissionError("Refusing access to non-FlawHawk container.")
             raw = container.logs(tail=tail).decode("utf-8", errors="replace")
             return {"container": container.name, "logs": raw}
         except Exception as exc:
@@ -82,8 +82,8 @@ class DockerService:
         try:
             client = self._client()
             container = client.containers.get(container_name)
-            if "cyberreconix" not in container.name.lower() and not (container.labels or {}).get("com.cyberreconix.service"):
-                raise PermissionError("Refusing restart of non-CyberReconix container.")
+            if "flawhawk" not in container.name.lower() and not (container.labels or {}).get("com.flawhawk.service"):
+                raise PermissionError("Refusing restart of non-FlawHawk container.")
             container.restart(timeout=10)
             return {"restarted": container.name, "status": "ok"}
         except Exception as exc:

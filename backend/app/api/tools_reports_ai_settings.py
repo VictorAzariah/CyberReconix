@@ -9,12 +9,14 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from app.adapters.base import UnsafeArgumentError
-from app.adapters.web_tools import build_validated_custom_command
+from app.adapters.web_tools import build_validated_custom_command, get_tool_presets_catalog
 from app.core.database import row_to_dict
 from app.models.schemas import (
     AIAnalyzeRequest,
     AIConfigUpdate,
     CustomCommandPreviewRequest,
+    GCloudConfigUpdate,
+    GCloudExportRequest,
     GlobalSettingsUpdate,
 )
 
@@ -48,6 +50,11 @@ async def api_update_tools(
     return await c.tool_manager.update_tools(tools=tools, docker=docker, custom_paths=custom_paths)
 
 
+@tools_router.get("/presets")
+async def api_get_tool_presets() -> Dict[str, Any]:
+    return {"presets": get_tool_presets_catalog()}
+
+
 @tools_router.post("/preview-command")
 async def api_preview_custom_command(payload: CustomCommandPreviewRequest, request: Request) -> Dict[str, Any]:
     c = request.app.state.container
@@ -57,7 +64,11 @@ async def api_preview_custom_command(payload: CustomCommandPreviewRequest, reque
         if not chk.allowed:
             raise HTTPException(status_code=400, detail=f"Scope violation: {chk.reason}")
     try:
-        return build_validated_custom_command(payload.tool, payload.target, payload.options)
+        opts = dict(payload.options)
+        opts.setdefault("preset", payload.preset)
+        if payload.custom_args.strip():
+            opts["custom_args"] = payload.custom_args
+        return build_validated_custom_command(payload.tool, payload.target, opts)
     except (UnsafeArgumentError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -268,8 +279,9 @@ async def api_test_ollama(request: Request, url: str = "") -> Dict[str, Any]:
 
 
 @ai_router.post("/builtin-qwen/pull")
-async def api_pull_builtin_qwen(request: Request, endpoint: str = "") -> Dict[str, Any]:
-    return await request.app.state.container.ai.pull_builtin_qwen(endpoint or None)
+@ai_router.post("/pull")
+async def api_pull_builtin_qwen(request: Request, endpoint: str = "", model_name: str = "") -> Dict[str, Any]:
+    return await request.app.state.container.ai.pull_builtin_qwen(endpoint or None, model_name or None)
 
 
 @ai_router.post("/test/openrouter")
@@ -301,7 +313,7 @@ async def api_ai_analyze(payload: AIAnalyzeRequest, request: Request) -> Dict[st
     if payload.raw_text:
         context_parts.append(payload.raw_text)
     if payload.question and not context_parts:
-        context_parts.append("General CyberReconix defensive security query.")
+        context_parts.append("General FlawHawk defensive security query.")
 
     if not context_parts:
         raise HTTPException(status_code=400, detail="Provide finding_id, task_id, project_id, raw_text, or question.")
@@ -356,4 +368,62 @@ async def api_restore_backup(filename: str, request: Request) -> Dict[str, Any]:
     try:
         return request.app.state.container.updater.restore_backup(filename)
     except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@settings_router.get("/integrations/gcloud/status")
+async def api_gcloud_status(request: Request) -> Dict[str, Any]:
+    return await asyncio.to_thread(request.app.state.container.gcloud.get_status)
+
+
+@settings_router.put("/integrations/gcloud/config")
+async def api_gcloud_update_config(payload: GCloudConfigUpdate, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.gcloud.update_config(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@settings_router.post("/integrations/gcloud/export")
+async def api_gcloud_export(payload: GCloudExportRequest, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        c.orchestrator._require_valid_project(payload.project_id)
+        if payload.format == "html":
+            fp = c.reports.generate_html(payload.project_id, run_id=payload.run_id, module=payload.module)
+        elif payload.format == "docx":
+            fp = c.reports.generate_docx(payload.project_id, run_id=payload.run_id, module=payload.module)
+        elif payload.format == "pdf":
+            fp = c.reports.generate_pdf(payload.project_id, run_id=payload.run_id, module=payload.module)
+        else:
+            import json as _json
+            from app.config import REPORTS_DIR, ensure_data_directories
+            ensure_data_directories()
+            bundle = c.reports.build_project_bundle(payload.project_id, run_id=payload.run_id, module=payload.module)
+            fp = REPORTS_DIR / f"flawhawk_{payload.project_id}.json"
+            fp.write_text(_json.dumps(bundle, indent=2), encoding="utf-8")
+        return await asyncio.to_thread(
+            lambda: c.gcloud.upload_file(fp, project_id=payload.project_id, bucket_uri=payload.bucket_uri or None)
+        )
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@settings_router.get("/integrations/gcloud/objects")
+async def api_gcloud_list_objects(request: Request, bucket_uri: str = "") -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            lambda: request.app.state.container.gcloud.list_remote_objects(bucket_uri or None)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@settings_router.post("/integrations/gcloud/fetch")
+async def api_gcloud_fetch_object(request: Request, gs_uri: str) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            lambda: request.app.state.container.gcloud.download_remote_object(gs_uri)
+        )
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))

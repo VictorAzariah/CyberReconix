@@ -1,9 +1,11 @@
-# Deep Network Assessment & CVE Intelligence Guide (`v2.0.0`)
+# Deep Network Assessment & CVE Intelligence Guide (`v2.1.0`)
 
 ## Port Enumeration & Risk Levels
 
 - **Mode 1 (`default_ports` / `all_ports`)**: Supports Profile A (`--top-ports 1000`) and Profile B (`-p-`), automatic `-sS` SYN scan when raw sockets (`CAP_NET_RAW` / Admin+Npcap) are available or `-sT` connect fallback, plus conservative UDP top-port assessment (`DNS`, `DHCP`, `TFTP`, `NTP`, `NetBIOS`, `SNMP`, `IPsec`, `SSDP`, `mDNS`).
-- **Mode 2 (`IP|port1,port2`)**: Skips redundant full port scans and proceeds directly to `-sV -sC` service verification, CVE correlation, protocol checks, and all-port HTTP/HTTPS probing.
+- **Mode 2 (`IP|port1,port2`) & Nmap/Nessus Import (`POST /api/scans/import/{preview,launch}`)**: Skips redundant full port scans and proceeds directly to `-sV -sC` service verification, CVE correlation, protocol checks, and all-port HTTP/HTTPS probing; supports importing Nmap (`-oN`, `-oX`, `-oG`) and Nessus (`.csv`, `.nessus`) files with scope filtering and follow-up scanning.
+- **Specific CVE Testing (`specific_cve`)**: Accepts verified `CVE-YYYY-NNNN` identifiers to run targeted non-DoS `nuclei -id` checks alongside Mode 1, Mode 2, Deep Network Audit, and Import Follow-Up.
+- **Telnet Exposure Reporting (`CWE-319`)**: Every reachable TCP Telnet listener (including silent/bannerless ports) produces a verifiable exposure finding.
 - **Risk Scaling (`LOW` / `MEDIUM` / `HIGH`)**:
   - `LOW`: `-T2`, max `10 pps`, `default and safe and not (brute or exploit or dos or intrusive)` NSE scripts, passive banner audit.
   - `MEDIUM`: `-T3`, max `25 pps`, `default,safe,vuln and not (dos or exploit or brute or intrusive)`, active non-destructive config audits.

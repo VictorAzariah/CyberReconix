@@ -1,11 +1,11 @@
-# `setup.py` & `pip` Packaging Installation (Mode 3 — `v2.0.0`)
+# `setup.py` & `pip` Packaging Installation (Mode 3 — `v2.1.0`)
 
-CyberReconix includes `setup.py`, `pyproject.toml`, and `MANIFEST.in` with `CyberReconixBuildPy`, bundling:
-- The `cyberreconix` CLI package and `app` FastAPI v2.0 backend
+FlawHawk includes `setup.py`, `pyproject.toml`, and `MANIFEST.in` with `FlawHawkBuildPy`, bundling:
+- The `flawhawk` CLI package and `app` FastAPI v2.1.0 backend
 - Bundled internal scanners (`pathplunderer` v4.3, `endpointgalaxy` v4.3.0)
-- **74** discovery wordlists (`app/_pkg_data/wordlists`)
-- Compiled React Dark/Light frontend bundle (`app/_pkg_data/frontend/dist`)
-- Global `cyberreconix` entry point (`cyberreconix.__main__:entrypoint`)
+- **76** discovery wordlists (`app/_pkg_data/wordlists`, including `kiterunner/routes.kite`)
+- Compiled React Dark/Light frontend bundle (`app/_pkg_data/frontend/dist`, auto-built when missing and `npm` is available)
+- Global `flawhawk` entry point (`flawhawk.__main__:entrypoint`)
 
 ## Ensure Frontend Assets Are Built First
 
@@ -42,20 +42,20 @@ python setup.py install
 
 ```powershell
 cd C:\Temp
-cyberreconix --version
-cyberreconix --doctor --json
-cyberreconix --check-tool-status
-cyberreconix --start --daemon --host 127.0.0.1 --port 8742
+flawhawk --version
+flawhawk --doctor --json
+flawhawk --check-tool-status
+flawhawk --start --daemon --host 127.0.0.1 --port 8742
 # Open http://127.0.0.1:8742
-cyberreconix --stop
+flawhawk --stop
 ```
 
 ## Data Preservation Across Upgrades & Uninstalls
 
-User data defaults to `~/.cyberreconix/data` (or `$env:CYBERRECONIX_DATA_DIR`), never inside `site-packages`:
+User data defaults to `~/.flawhawk/data` (or `$env:FLAWHAWK_DATA_DIR`), never inside `site-packages`:
 
 ```powershell
-cyberreconix --backup --label pre_pip_upgrade
+flawhawk --backup --label pre_pip_upgrade
 python -m pip install --upgrade --no-build-isolation .
-python -m pip uninstall -y cyberreconix
+python -m pip uninstall -y flawhawk
 ```

@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-Write-Host "=== CyberReconix Windows Setup ===" -ForegroundColor Cyan
+Write-Host "=== FlawHawk Windows Setup ===" -ForegroundColor Cyan
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -20,6 +20,6 @@ Push-Location frontend
 Pop-Location
 
 Write-Host ""
-Write-Host "CyberReconix installation complete." -ForegroundColor Green
-Write-Host "Native start:  .\.venv\Scripts\python.exe cyberreconix.py --open-browser"
+Write-Host "FlawHawk installation complete." -ForegroundColor Green
+Write-Host "Native start:  .\.venv\Scripts\python.exe flawhawk.py --open-browser"
 Write-Host "Docker start:  docker compose up -d --build"

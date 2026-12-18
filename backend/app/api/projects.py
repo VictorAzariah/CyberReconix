@@ -300,7 +300,7 @@ async def import_bloodhound_data(
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, Any]:
     c = request.app.state.container
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_bh_import_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_bh_import_") as tmpdir:
         tmp_path = Path(tmpdir)
         if file is not None:
             raw_bytes = await file.read()

@@ -67,7 +67,7 @@ async def run_httpx_probe(
     if proxy_url:
         args.extend(["-http-proxy", proxy_url])
     ver = (await probe_version(httpx_bin, ["-version"])) or "unknown"
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_httpx_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_httpx_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
     return res, parse_httpx_jsonl(res.stdout)
 
@@ -102,7 +102,7 @@ async def run_whatweb_fingerprint(
 ) -> tuple[ExecutionResult, List[str]]:
     args = [whatweb_bin, "-a", "1", "--color=never", "--log-json=-", target_url]
     ver = (await probe_version(whatweb_bin, ["--version"])) or "unknown"
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_whatweb_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_whatweb_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
     return res, parse_whatweb_json(res.stdout)
 
@@ -149,7 +149,7 @@ async def run_nikto_safe(
     timeout_sec: float = 180.0,
 ) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
     ver = (await probe_version(nikto_bin, ["-Version"])) or "unknown"
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_nikto_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_nikto_") as tmpdir:
         out_path = Path(tmpdir) / "nikto.json"
         args = [nikto_bin, "-h", target_url, "-Tuning", "12", "-Pause", "1", "-maxtime", "90s", "-Format", "json", "-o", str(out_path)]
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
@@ -212,7 +212,7 @@ def parse_sslscan_xml(xml_text: str, host: str, port: int) -> List[Dict[str, Any
 
 async def run_sslscan_audit(ctx: Optional[TaskContext], sslscan_bin: str, host: str, port: int) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
     ver = (await probe_version(sslscan_bin, ["--version"])) or "unknown"
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_sslscan_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_sslscan_") as tmpdir:
         xml_path = Path(tmpdir) / "sslscan.xml"
         args = [sslscan_bin, "--no-colour", f"--xml={xml_path}", f"{host}:{port}"]
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
@@ -254,7 +254,7 @@ def parse_testssl_json(raw_json: str, port: int) -> List[Dict[str, Any]]:
 
 async def run_testssl_audit(ctx: Optional[TaskContext], testssl_bin: str, host: str, port: int) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
     ver = (await probe_version(testssl_bin, ["--version"])) or "unknown"
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_testssl_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_testssl_") as tmpdir:
         out_file = Path(tmpdir) / "testssl.json"
         args = [testssl_bin, "--quiet", "--fast", "--jsonfile", str(out_file), f"{host}:{port}"]
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=180.0, tool_version=ver)
@@ -306,7 +306,7 @@ def parse_ssh_audit_json(raw_json: str, port: int) -> List[Dict[str, Any]]:
 async def run_ssh_audit(ctx: Optional[TaskContext], bin_path: str, host: str, port: int) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
     ver = (await probe_version(bin_path, ["--version"])) or "3.x"
     args = [bin_path, "-j", "-p", str(port), host]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_sshaudit_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_sshaudit_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=30.0, tool_version=ver)
     return res, parse_ssh_audit_json(res.stdout, port)
 
@@ -358,7 +358,7 @@ def parse_subfinder_jsonl(raw_output: str) -> List[str]:
 async def run_subfinder_passive(ctx: Optional[TaskContext], bin_path: str, domain: str) -> tuple[ExecutionResult, List[str]]:
     ver = (await probe_version(bin_path, ["-version"])) or "unknown"
     args = [bin_path, "-d", domain, "-oJ", "-silent"]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_subfinder_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_subfinder_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=120.0, tool_version=ver)
     return res, parse_subfinder_jsonl(res.stdout)
 
@@ -366,7 +366,7 @@ async def run_subfinder_passive(ctx: Optional[TaskContext], bin_path: str, domai
 async def run_dnsx_records(ctx: Optional[TaskContext], bin_path: str, domain: str) -> tuple[ExecutionResult, List[Dict[str, Any]]]:
     ver = (await probe_version(bin_path, ["-version"])) or "unknown"
     args = [bin_path, "-d", domain, "-a", "-aaaa", "-cname", "-mx", "-ns", "-txt", "-resp", "-json", "-silent"]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_dnsx_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_dnsx_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=60.0, tool_version=ver)
     return res, parse_dnsx_jsonl(res.stdout)
 
@@ -374,7 +374,7 @@ async def run_dnsx_records(ctx: Optional[TaskContext], bin_path: str, domain: st
 async def run_amass_passive(ctx: Optional[TaskContext], bin_path: str, domain: str) -> tuple[ExecutionResult, List[str]]:
     ver = (await probe_version(bin_path, ["-version"])) or "unknown"
     args = [bin_path, "enum", "-passive", "-d", domain, "-timeout", "2"]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_amass_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_amass_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=150.0, tool_version=ver)
     subs = sorted({ln.strip().lower() for ln in res.stdout.splitlines() if ln.strip().endswith(domain.lower()) and " " not in ln.strip()})
     return res, subs
@@ -385,7 +385,7 @@ async def run_amass_passive(ctx: Optional[TaskContext], bin_path: str, domain: s
 async def run_smbclient_anon_shares(ctx: Optional[TaskContext], bin_path: str, host: str, port: int = 445) -> Dict[str, Any]:
     ver = (await probe_version(bin_path, ["--version"])) or "unknown"
     args = [bin_path, "-N", "-L", f"//{host}", "-p", str(port)]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_smbclient_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_smbclient_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=20.0, tool_version=ver)
     shares = [ln.strip().split()[0] for ln in res.stdout.splitlines() if ("Disk" in ln or "IPC" in ln or "Printer" in ln) and ln.strip()]
     return {"execution": res, "shares": shares, "anonymous_listed": res.exit_code == 0 and len(shares) > 0}
@@ -395,7 +395,7 @@ async def run_ldapsearch_rootdse(ctx: Optional[TaskContext], bin_path: str, host
     scheme = "ldaps" if use_tls else "ldap"
     args = [bin_path, "-x", "-H", f"{scheme}://{host}:{port}", "-s", "base", "(objectClass=*)", "namingContexts", "defaultNamingContext", "supportedSASLMechanisms"]
     ver = (await probe_version(bin_path, ["-VV"])) or "openldap"
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_ldap_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_ldap_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=20.0, tool_version=ver)
     naming = [ln.split(":", 1)[1].strip() for ln in res.stdout.splitlines() if ln.lower().startswith("namingcontexts:")]
     return {"execution": res, "anonymous_rootdse": res.exit_code == 0 and ("dn:" in res.stdout.lower() or len(naming) > 0), "naming_contexts": naming}
@@ -404,7 +404,7 @@ async def run_ldapsearch_rootdse(ctx: Optional[TaskContext], bin_path: str, host
 async def run_showmount_exports(ctx: Optional[TaskContext], bin_path: str, host: str) -> Dict[str, Any]:
     ver = (await probe_version(bin_path, ["--version"])) or "nfs-common"
     args = [bin_path, "-e", host]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_showmount_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_showmount_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version=ver)
     exports = [ln.strip() for ln in res.stdout.splitlines() if ln.strip().startswith("/")]
     return {"execution": res, "exports": exports}
@@ -412,7 +412,7 @@ async def run_showmount_exports(ctx: Optional[TaskContext], bin_path: str, host:
 
 async def run_rpcinfo_probe(ctx: Optional[TaskContext], bin_path: str, host: str) -> Dict[str, Any]:
     args = [bin_path, "-p", host]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_rpcinfo_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_rpcinfo_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version="rpcbind")
     services = [ln.strip() for ln in res.stdout.splitlines()[1:] if ln.strip()] if res.exit_code == 0 else []
     return {"execution": res, "services": services}
@@ -423,6 +423,6 @@ async def run_snmpwalk_explicit(ctx: Optional[TaskContext], bin_path: str, host:
         return {"checked": False, "responded": False}
     ver = (await probe_version(bin_path, ["-V"])) or "net-snmp"
     args = [bin_path, "-v2c", "-c", community, f"{host}:{port}", "1.3.6.1.2.1.1"]
-    with tempfile.TemporaryDirectory(prefix="cyberreconix_snmp_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="flawhawk_snmp_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version=ver)
     return {"checked": True, "execution": res, "responded": res.exit_code == 0 and len(res.stdout.strip()) > 0}

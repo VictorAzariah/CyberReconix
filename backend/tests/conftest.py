@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for CyberReconix unit and local-lab integration tests."""
+"""Shared pytest fixtures for FlawHawk unit and local-lab integration tests."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from app.main import create_app  # noqa: E402
 
 @pytest.fixture()
 def isolated_container(tmp_path: Path) -> AppContainer:
-    db_path = tmp_path / "test_cyberreconix.db"
+    db_path = tmp_path / "test_flawhawk.db"
     vault_path = tmp_path / "test_vault.json"
     return AppContainer(db_path=db_path, vault_path=vault_path)
 

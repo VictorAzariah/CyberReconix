@@ -1,5 +1,5 @@
 """
-Comprehensive tests for CyberReconix v1.0 enhancements:
+Comprehensive tests for FlawHawk v1.0 enhancements:
 - Deterministic rule-based severity & OWASP mapping without AI
 - Network service misconfiguration checks on non-standard ports via local 127.0.0.1 mock protocol sockets
 - Explicit SNMP guard (no community guessing)
@@ -261,7 +261,7 @@ def test_checklist_profiles_bruteforce_gates_redteam_ai_docker_and_cli(isolated_
         pid = client.post(
             "/api/projects",
             json={
-                "name": "CyberReconixFullAPI",
+                "name": "FlawHawkFullAPI",
                 "description": "",
                 "notes": "",
                 "scope": ScopePolicy(authorized_ips=["127.0.0.1"], authorized_domains=["lab.local"]).model_dump(),

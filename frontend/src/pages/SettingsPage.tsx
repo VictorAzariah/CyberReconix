@@ -80,7 +80,7 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-zinc-100">CyberReconix Settings, AI & Release Updates</h1>
+        <h1 className="text-xl font-semibold text-zinc-100">FlawHawk Settings, AI & Release Updates</h1>
         <p className="text-xs text-zinc-400">Configure low-resource limits, Burp Suite proxy, 3 optional AI engines, and verified GitHub updates/backups.</p>
       </div>
 
@@ -129,7 +129,7 @@ export function SettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-zinc-100">Optional AI Assistant (3 Configurable Options)</h2>
-              <p className="text-zinc-400">CyberReconix scanning & rule-based severity operate fully with AI disabled.</p>
+              <p className="text-zinc-400">FlawHawk scanning & rule-based severity operate fully with AI disabled.</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-1.5 text-emerald-300 font-medium">
@@ -208,14 +208,14 @@ export function SettingsPage() {
             <div className="bg-[#050505] border border-zinc-800 rounded p-3.5 space-y-2.5">
               <div className="font-semibold text-zinc-200 flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5 text-emerald-400" /> Option 3: Built-in Qwen 3.5 2B</div>
               <div className="text-[11px] text-zinc-400">
-                Model ID: <code className="text-cyan-300">{aiCfg.builtin_qwen_meta?.model_id}</code> ({aiCfg.builtin_qwen_meta?.quantization}, ~{aiCfg.builtin_qwen_meta?.estimated_ram_gb} GB RAM).
+                Model ID: <code className="text-cyan-300">{aiCfg.builtin_qwen_meta?.model_id}</code> ({aiCfg.builtin_qwen_meta?.quantization}, ~{aiCfg.builtin_qwen_meta?.estimated_ram_gb} GB RAM). Pre-pulled in Docker (<code>ollama-init</code>, host port <code>11435</code>) or auto-detected on <code>11434</code>.
               </div>
-              <input value={aiCfg.builtin_qwen_endpoint} onChange={(e) => setAiCfg({ ...aiCfg, builtin_qwen_endpoint: e.target.value })} placeholder="http://127.0.0.1:11434" className="w-full p-2 rounded bg-[#0A0A0A] border border-zinc-700 font-mono text-zinc-100" />
+              <input value={aiCfg.builtin_qwen_endpoint} onChange={(e) => setAiCfg({ ...aiCfg, builtin_qwen_endpoint: e.target.value })} placeholder="Auto-detect (http://ollama:11434 / 127.0.0.1:11434 / 11435)" className="w-full p-2 rounded bg-[#0A0A0A] border border-zinc-700 font-mono text-zinc-100" />
               <div className="flex gap-2">
                 <button
                   onClick={async () => {
                     setTestResult('Checking / pulling qwen3.5:2b via local Ollama endpoint...')
-                    const r = await api.pullBuiltinQwen(aiCfg.builtin_qwen_endpoint)
+                    const r = await api.pullBuiltinQwen(aiCfg.builtin_qwen_endpoint === 'http://127.0.0.1:11434' ? '' : aiCfg.builtin_qwen_endpoint)
                     setTestResult(r.pulled ? `Model ${r.model} ready.` : `Pull failed: ${r.error}`)
                   }}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white"
@@ -315,18 +315,18 @@ export function SettingsPage() {
         )}
       </div>
 
-      {/* Update CyberReconix & Backup/Rollback */}
+      {/* Update FlawHawk & Backup/Rollback */}
       <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-5 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Update CyberReconix & Data Backups</h2>
-            <p className="text-zinc-400">Equivalent to <code className="text-cyan-300">cyberreconix --update</code>. Backs up scan history/config before fast-forward updates.</p>
+            <h2 className="text-sm font-semibold text-zinc-100">Update FlawHawk & Data Backups</h2>
+            <p className="text-zinc-400">Equivalent to <code className="text-cyan-300">flawhawk --update</code>. Backs up scan history/config before fast-forward updates.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button onClick={async () => { const b = await api.createBackup(); setMsg(`Backup created: ${b.filename}`); setBackups(await api.listBackups()) }} className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Create Backup</button>
             <button onClick={async () => setUpdateStatus(await api.checkUpdates(settings?.github_repo || ''))} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold"><RefreshCw className="w-3.5 h-3.5" /> Check for Updates</button>
             {updateStatus?.update_available && (
-              <button onClick={async () => { const r = await api.applyUpdates(); setMsg(r.updated ? 'CyberReconix updated cleanly.' : `Update blocked: ${r.error}`) }} className="px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold">Confirm & Upgrade</button>
+              <button onClick={async () => { const r = await api.applyUpdates(); setMsg(r.updated ? 'FlawHawk updated cleanly.' : `Update blocked: ${r.error}`) }} className="px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold">Confirm & Upgrade</button>
             )}
           </div>
         </div>

@@ -78,7 +78,7 @@ export function AIAssistantPage({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">CyberReconix AI Security Assistant</h1>
+          <h1 className="text-xl font-semibold text-zinc-100">FlawHawk AI Security Assistant</h1>
           <p className="text-xs text-zinc-400">
             Optional read-only AI triage for findings explanation, CWE/OWASP mapping, remediation, and summarization. Cannot execute commands or alter scope.
           </p>
@@ -147,7 +147,7 @@ export function AIAssistantPage({
 
         <div className="lg:col-span-8 bg-[#0A0A0A] border border-zinc-800/90 rounded-lg flex flex-col h-[500px]">
           <div className="p-3.5 border-b border-zinc-800 flex items-center gap-2 text-xs font-semibold text-violet-300">
-            <Bot className="w-4 h-4" /> CyberReconix Assistant Session (Evidence-Bound / Non-Executive)
+            <Bot className="w-4 h-4" /> FlawHawk Assistant Session (Evidence-Bound / Non-Executive)
           </div>
           <div className="flex-1 p-4 overflow-auto space-y-3 text-xs">
             {messages.length === 0 && (

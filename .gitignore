@@ -1,6 +1,8 @@
 # Python / Virtualenv
 .venv/
 .venv_wsl/
+.venv_pynt/
+.venv_pynt_wsl/
 venv/
 env/
 build/
@@ -32,7 +34,7 @@ secrets.json
 credentials.json
 *_api_key*
 
-# CyberReconix runtime data, databases, scan outputs, reports, logs, backups
+# FlawHawk runtime data, databases, scan outputs, reports, logs, backups
 data/
 *.db
 *.sqlite

@@ -1,4 +1,4 @@
-# Web Application Assessment Guide (`v2.0.0`)
+# Web Application Assessment Guide (`v2.1.0`)
 
 ## Risk-Based Scanning (`LOW` / `MEDIUM` / `HIGH`)
 

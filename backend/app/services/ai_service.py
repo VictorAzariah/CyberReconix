@@ -9,6 +9,7 @@ AI never overrides deterministic severity rules, expands scope, or executes shel
 
 from __future__ import annotations
 
+import os
 import shutil
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
@@ -18,6 +19,9 @@ import httpx
 from app.core.database import Database
 from app.core.security import SecretVault, redact_secrets
 from app.models.schemas import AIAnalyzeRequest, AIConfigUpdate
+
+_EXPLICIT_OLLAMA_URL = os.environ.get("FLAWHAWK_OLLAMA_URL", os.environ.get("CYBERRECONIX_OLLAMA_URL", "")).strip()
+_ENV_OLLAMA_URL = _EXPLICIT_OLLAMA_URL or "http://127.0.0.1:11434"
 
 OPENROUTER_DATA_DISCLOSURE = (
     "Enabling OpenRouter transmits sanitized finding/scan context to external OpenRouter API servers "
@@ -56,7 +60,7 @@ BUILTIN_QWEN_METADATA = {
 
 
 class AIService:
-    """Read-only AI analyst & CyberReconix chatbot assistant."""
+    """Read-only AI analyst & FlawHawk chatbot assistant."""
 
     def __init__(self, db: Database, vault: SecretVault) -> None:
         self.db = db
@@ -89,10 +93,10 @@ class AIService:
             "openrouter_custom_model": cfg.get("openrouter_custom_model", ""),
             "openrouter_disclosure_accepted": bool(cfg.get("openrouter_disclosure_accepted", False)),
             "openrouter_disclosure_text": OPENROUTER_DATA_DISCLOSURE,
-            "ollama_url": cfg.get("ollama_url", "http://127.0.0.1:11434"),
+            "ollama_url": cfg.get("ollama_url", _ENV_OLLAMA_URL),
             "ollama_model": cfg.get("ollama_model", "llama3.1"),
             "builtin_qwen_model": cfg.get("builtin_qwen_model", "qwen3.5:2b"),
-            "builtin_qwen_endpoint": cfg.get("builtin_qwen_endpoint", "http://127.0.0.1:11434"),
+            "builtin_qwen_endpoint": cfg.get("builtin_qwen_endpoint", _ENV_OLLAMA_URL),
             "builtin_qwen_meta": BUILTIN_QWEN_METADATA,
         }
 
@@ -124,24 +128,52 @@ class AIService:
             self.db.set_setting("ai_config", cfg)
         return self.get_config_public()
 
+    def _ollama_candidate_urls(self, preferred: Optional[str]) -> List[str]:
+        pref_clean = (preferred or "").strip().rstrip("/")
+        # Prefer explicit custom endpoints, then Docker/dedicated FlawHawk Ollama (11435) over host 11434
+        is_generic = pref_clean in ("", "http://127.0.0.1:11434", "http://localhost:11434")
+        raw = [
+            "" if is_generic else pref_clean,
+            _EXPLICIT_OLLAMA_URL,
+            "http://ollama:11434",
+            "http://127.0.0.1:11435",
+            "http://host.docker.internal:11434",
+            pref_clean,
+            "http://127.0.0.1:11434",
+        ]
+        out: List[str] = []
+        for u in raw:
+            clean = u.strip().rstrip("/")
+            if clean and clean not in out:
+                out.append(clean)
+        return out
+
     async def test_ollama(self, ollama_url: Optional[str] = None) -> Dict[str, Any]:
         cfg = self.get_config_public()
         base = (ollama_url or cfg["ollama_url"]).rstrip("/")
         if cfg["local_ai_only"] and not is_local_ai_endpoint(base):
             return {"connected": False, "url": base, "models": [], "qwen_2b_ready": False, "error": "Local AI Only mode blocks non-local endpoints."}
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(f"{base}/api/tags")
-                resp.raise_for_status()
-                models = [m.get("name") for m in (resp.json().get("models") or []) if m.get("name")]
-                qwen_ready = any("qwen3.5:2b" in m for m in models)
-                return {"connected": True, "url": base, "models": models, "qwen_2b_ready": qwen_ready, "error": None}
-        except Exception as exc:
-            return {"connected": False, "url": base, "models": [], "qwen_2b_ready": False, "error": redact_secrets(str(exc))}
+        is_default_url = not ollama_url or base in ("http://127.0.0.1:11434", "http://ollama:11434", _ENV_OLLAMA_URL.rstrip("/"))
+        cands = self._ollama_candidate_urls(base) if is_default_url else [base]
+        last_err = ""
+        for cand in cands:
+            if cfg["local_ai_only"] and not is_local_ai_endpoint(cand):
+                continue
+            try:
+                async with httpx.AsyncClient(timeout=4.0) as client:
+                    resp = await client.get(f"{cand}/api/tags")
+                    resp.raise_for_status()
+                    models = [m.get("name") for m in (resp.json().get("models") or []) if m.get("name")]
+                    qwen_ready = any("qwen3.5:2b" in m for m in models)
+                    return {"connected": True, "url": cand, "models": models, "qwen_2b_ready": qwen_ready, "error": None}
+            except Exception as exc:
+                last_err = redact_secrets(str(exc))
+        return {"connected": False, "url": base, "models": [], "qwen_2b_ready": False, "error": last_err}
 
     async def get_privacy_status(self) -> Dict[str, Any]:
         cfg = self.get_config_public()
-        ollama_probe = await self.test_ollama(cfg["ollama_url"])
+        probe_arg = None if cfg["ollama_url"] in ("", _ENV_OLLAMA_URL, "http://127.0.0.1:11434") else cfg["ollama_url"]
+        ollama_probe = await self.test_ollama(probe_arg)
         return {
             "local_ai_only": cfg["local_ai_only"],
             "master_ai_disabled": cfg["master_ai_disabled"],
@@ -149,6 +181,7 @@ class AIService:
             "provider": cfg["provider"],
             "ollama_binary_detected": cfg["ollama_binary_detected"],
             "ollama_running": ollama_probe["connected"],
+            "ollama_url": ollama_probe.get("url") or cfg["ollama_url"],
             "ollama_models": ollama_probe["models"],
             "cloud_ai_blocked": bool(cfg["local_ai_only"] or cfg["master_ai_disabled"]),
         }
@@ -161,17 +194,27 @@ class AIService:
                 out.append(val)
         return out
 
-    async def pull_builtin_qwen(self, endpoint: Optional[str] = None) -> Dict[str, Any]:
+    async def pull_builtin_qwen(self, endpoint: Optional[str] = None, model_name: Optional[str] = None) -> Dict[str, Any]:
         cfg = self.get_config_public()
-        base = (endpoint or cfg["builtin_qwen_endpoint"]).rstrip("/")
-        model_id = cfg["builtin_qwen_model"] or "qwen3.5:2b"
-        try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                resp = await client.post(f"{base}/api/pull", json={"name": model_id, "stream": False})
-                resp.raise_for_status()
-                return {"pulled": True, "model": model_id, "detail": resp.json()}
-        except Exception as exc:
-            return {"pulled": False, "model": model_id, "error": redact_secrets(str(exc))}
+        model_id = (model_name or cfg["builtin_qwen_model"] or "qwen3.5:2b").strip()
+        cands = [(endpoint or cfg["builtin_qwen_endpoint"]).rstrip("/")]
+        if not endpoint:
+            cands = self._ollama_candidate_urls(cands[0])
+        last_err = ""
+        for base in cands:
+            if cfg["local_ai_only"] and not is_local_ai_endpoint(base):
+                continue
+            try:
+                async with httpx.AsyncClient(timeout=600.0) as client:
+                    # Verify endpoint reachable before issuing pull
+                    tag_r = await client.get(f"{base}/api/tags", timeout=4.0)
+                    tag_r.raise_for_status()
+                    resp = await client.post(f"{base}/api/pull", json={"name": model_id, "stream": False})
+                    resp.raise_for_status()
+                    return {"pulled": True, "model": model_id, "endpoint": base, "detail": resp.json()}
+            except Exception as exc:
+                last_err = redact_secrets(str(exc))
+        return {"pulled": False, "model": model_id, "error": last_err or "No reachable local Ollama endpoint found."}
 
     async def test_openrouter(self) -> Dict[str, Any]:
         cfg = self.get_config_public()
@@ -202,7 +245,7 @@ class AIService:
     async def analyze(self, req: AIAnalyzeRequest, context_text: str) -> Dict[str, Any]:
         cfg = self.get_config_public()
         if cfg["master_ai_disabled"] or cfg["provider"] == "none":
-            raise ValueError("AI features are currently disabled. CyberReconix operates deterministically without AI.")
+            raise ValueError("AI features are currently disabled. FlawHawk operates deterministically without AI.")
 
         provider = cfg["provider"]
         if cfg["local_ai_only"] and provider == "openrouter":
@@ -210,7 +253,7 @@ class AIService:
 
         guidance = TASK_GUIDANCE.get(req.task_type, "")
         system_prompt = (
-            "You are the CyberReconix defensive security analyst assistant. "
+            "You are the FlawHawk defensive security analyst assistant. "
             "Explain findings, map to CWE and OWASP Top 10, summarize outputs, and provide defensive remediation. "
             "Never suggest exploitation payloads, credential attacks, or scope bypasses, and never override evidence-based severity. "
             + guidance
@@ -222,9 +265,12 @@ class AIService:
         user_prompt += f"\nSanitized Assessment Data:\n{safe_context}"
 
         if provider in ("ollama", "builtin_qwen"):
-            base_url = (cfg["builtin_qwen_endpoint"] if provider == "builtin_qwen" else cfg["ollama_url"]).rstrip("/")
-            if cfg["local_ai_only"] and not is_local_ai_endpoint(base_url):
-                raise ValueError(f"Local AI Only mode blocks non-local endpoint: {base_url}")
+            pref_url = (cfg["builtin_qwen_endpoint"] if provider == "builtin_qwen" else cfg["ollama_url"]).rstrip("/")
+            if cfg["local_ai_only"] and not is_local_ai_endpoint(pref_url):
+                raise ValueError(f"Local AI Only mode blocks non-local endpoint: {pref_url}")
+            # Resolve live local endpoint if default 127.0.0.1/ollama was set
+            probe = await self.test_ollama(None if pref_url in ("http://127.0.0.1:11434", "http://ollama:11434", "") else pref_url)
+            base_url = probe["url"] if probe["connected"] else pref_url
             model_id = cfg["builtin_qwen_model"] if provider == "builtin_qwen" else cfg["ollama_model"]
             payload: Dict[str, Any] = {
                 "model": model_id,

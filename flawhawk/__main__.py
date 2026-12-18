@@ -1,4 +1,4 @@
-"""Package module entrypoint (`python -m cyberreconix` and `cyberreconix` console script)."""
+"""Package module entrypoint (`python -m flawhawk` and `flawhawk` console script)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import List, Optional
 
 
 def _bootstrap_paths() -> None:
-    """When executed directly from source checkout (`python -m cyberreconix`), wire backend & vendor paths."""
+    """When executed directly from source checkout (`python -m flawhawk`), wire backend & vendor paths."""
     pkg_parent = Path(__file__).resolve().parent.parent
     backend_dir = pkg_parent / "backend"
     if (backend_dir / "app").is_dir() and str(backend_dir) not in sys.path:
@@ -19,6 +19,12 @@ def _bootstrap_paths() -> None:
 
 
 def entrypoint(argv: Optional[List[str]] = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     _bootstrap_paths()
     from app.cli import main
 

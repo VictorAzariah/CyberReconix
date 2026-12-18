@@ -1,5 +1,5 @@
 """
-Cross-platform Tool Manager for CyberReconix:
+Cross-platform Tool Manager for FlawHawk:
 - Read-only tool & cross-environment status auditing (`--check-tool-status`)
 - Independent, checksum/package-manager-backed external tool updates (`--update-tools`)
 - Rich registry metadata (categories, OS support, rate limits, risk tiers, last execution telemetry)
@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.adapters.api_tools import find_pynt, find_schemathesis
 from app.adapters.base import ToolInfo, probe_version
 from app.adapters.bloodhound_adapter import find_bloodhound_gui, find_bloodhound_python
 from app.adapters.endpoint_galaxy import find_endpoint_galaxy
@@ -39,6 +40,7 @@ from app.config import (
     find_executable,
     list_available_wordlists,
 )
+from app.services.gcloud_service import find_gcloud
 
 
 def _parse_semver(ver: Optional[str]) -> Tuple[int, ...]:
@@ -139,6 +141,12 @@ class ToolManager:
             return find_ghauri(custom)
         if name == "kiterunner":
             return find_kiterunner(custom)
+        if name == "schemathesis":
+            return find_schemathesis(custom)
+        if name == "pynt":
+            return find_pynt(custom)
+        if name == "gcloud":
+            return find_gcloud()
         if name == "bloodhound_python":
             return find_bloodhound_python(custom)
         if name == "bloodhound":
@@ -196,7 +204,7 @@ class ToolManager:
             drive = proj_posix[0].lower()
             rest = proj_posix[2:].replace("\\", "/")
             proj_posix = f"/mnt/{drive}{rest}"
-        wsl_venv_bin = f"{proj_posix}/.venv_wsl/bin"
+        wsl_venv_bin = f"{proj_posix}/.venv_wsl/bin:{proj_posix}/.venv_pynt_wsl/bin"
         try:
             proc = subprocess.run(
                 [
@@ -218,7 +226,7 @@ class ToolManager:
         return result
 
     def _probe_docker_containers(self) -> Dict[str, bool]:
-        """Inspect running CyberReconix Docker worker containers when Docker Engine is reachable."""
+        """Inspect running FlawHawk Docker worker containers when Docker Engine is reachable."""
         avail: Dict[str, bool] = {}
         try:
             import docker
@@ -231,7 +239,7 @@ class ToolManager:
                 if not svc:
                     avail[entry["name"]] = False
                     continue
-                cname = f"cyberreconix-{svc}"
+                cname = f"flawhawk-{svc}"
                 avail[entry["name"]] = cname in running_names
         except Exception:
             for entry in TOOL_REGISTRY:
@@ -313,7 +321,7 @@ class ToolManager:
                 else:
                     version = "system"
         else:
-            compat_note = "Not installed — built-in CyberReconix safe capabilities remain active."
+            compat_note = "Not installed — built-in FlawHawk safe capabilities remain active."
 
         install_method = _detect_install_method(name, exe)
         dep_status = self._dependency_status(meta)

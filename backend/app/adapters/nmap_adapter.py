@@ -248,7 +248,7 @@ def build_service_enum_command(
     if scripts:
         for sc in scripts:
             if sc not in REVIEWED_SAFE_NSE_SCRIPTS:
-                raise UnsafeArgumentError(f"NSE script '{sc}' is not in CyberReconix reviewed allowlist.")
+                raise UnsafeArgumentError(f"NSE script '{sc}' is not in FlawHawk reviewed allowlist.")
         script_expr = ",".join(scripts)
     else:
         script_expr = prof.nmap_service_scripts
@@ -349,7 +349,7 @@ class NmapAdapter:
         if not self.binary:
             raise FileNotFoundError("Nmap executable is not installed on this host.")
         ver = await self.get_version()
-        with tempfile.TemporaryDirectory(prefix="cyberreconix_nmap_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="flawhawk_nmap_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
         hosts = parse_nmap_xml(res.stdout)
         return res, hosts

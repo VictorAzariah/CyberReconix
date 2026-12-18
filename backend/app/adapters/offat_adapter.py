@@ -167,7 +167,7 @@ def scan_source_routes_static(repo_dir: str) -> Dict[str, Any]:
 
 
 def parse_offat_json_output(raw_text: str, base_url: str) -> List[Dict[str, Any]]:
-    """Parse OWASP OFFAT JSON report entries into CyberReconix finding candidates."""
+    """Parse OWASP OFFAT JSON report entries into FlawHawk finding candidates."""
     findings: List[Dict[str, Any]] = []
     if not raw_text.strip():
         return findings
@@ -294,7 +294,7 @@ class OffatAdapter:
             }
 
         ver = await self.get_version()
-        with tempfile.TemporaryDirectory(prefix="cyberreconix_offat_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="flawhawk_offat_") as tmpdir:
             spec_path = Path(tmpdir) / "openapi.json"
             out_path = Path(tmpdir) / "offat_out.json"
             spec_path.write_text(json.dumps(spec_dict), encoding="utf-8")

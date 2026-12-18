@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Bug, Globe, HelpCircle, Play, Search } from 'lucide-react'
 import { api } from '../api/client'
-import { CommandPreviewPanel, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
+import { CommandPreviewPanel, NoProjectBanner, PreScanChecklistPanel, ProjectProfileToolbar, RiskSelectorPanel, ToolPresetOverrideBox } from '../components/AssessmentWidgets'
 import type { RiskLevel } from '../types'
 
 export function WebAssessmentPage({
@@ -35,6 +35,7 @@ export function WebAssessmentPage({
   const [sqliEngine, setSqliEngine] = useState<'auto' | 'sqlmap' | 'ghauri'>('auto')
   const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
   const [approveHighRisk, setApproveHighRisk] = useState(false)
+  const [customToolArgs, setCustomToolArgs] = useState<Record<string, string>>({})
 
   // OFFAT
   const [offatTarget, setOffatTarget] = useState('http://127.0.0.1:8080')
@@ -123,6 +124,8 @@ export function WebAssessmentPage({
       </div>
 
       {err && <div className="p-3 rounded border border-red-700/70 bg-red-950/50 text-red-300 text-xs">{err}</div>}
+
+      <NoProjectBanner selectedProjectId={selectedProjectId} />
 
       {subTab === 'mode3' && (
         <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
@@ -213,8 +216,17 @@ export function WebAssessmentPage({
               )}
             </div>
           )}
+          <ToolPresetOverrideBox
+            tools={['nuclei', 'pathplunderer', 'katana', 'wapiti', 'httpx']}
+            selectedProjectId={selectedProjectId}
+            defaultTarget="http://127.0.0.1:8080"
+            customToolArgs={customToolArgs}
+            onChangeCustomToolArgs={setCustomToolArgs}
+            onOpenHelp={onOpenHelp}
+          />
           <div className="flex gap-2">
             <button
+              disabled={!selectedProjectId}
               onClick={async () => {
                 setErr('')
                 try {
@@ -223,7 +235,7 @@ export function WebAssessmentPage({
                   setErr((e as Error).message)
                 }
               }}
-              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 border border-zinc-700 text-zinc-200"
+              className="px-3.5 py-2 rounded bg-[#101010] hover:bg-zinc-900 disabled:opacity-50 border border-zinc-700 text-zinc-200"
             >
               Validate URLs
             </button>
@@ -250,13 +262,14 @@ export function WebAssessmentPage({
                     sqli_engine: sqliEngine,
                     risk_level: riskLevel,
                     approve_high_risk_intrusive: approveHighRisk,
+                    custom_tool_args: customToolArgs,
                   })
                   onLaunched()
                 } catch (e) {
                   setErr((e as Error).message)
                 }
               }}
-              disabled={riskLevel === 'high' && !approveHighRisk}
+              disabled={!selectedProjectId || (riskLevel === 'high' && !approveHighRisk)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 font-semibold text-black"
             >
               <Play className="w-3.5 h-3.5" /> Start Web Assessment

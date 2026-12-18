@@ -55,7 +55,9 @@ def validate_ip_list(
             continue
         seen.add(normalized)
 
-        if scope_engine and project_id:
+        if scope_engine is not None:
+            if not (project_id or "").strip():
+                raise ValueError("Please select or create an authorized project before scanning.")
             chk = scope_engine.check_target(project_id, normalized, "port_scan")
             if not chk.allowed:
                 out_of_scope.append({"ip": normalized, "version": version, "reason": chk.reason})
@@ -143,7 +145,9 @@ def validate_port_records(
         if bad_port:
             continue
 
-        if scope_engine and project_id:
+        if scope_engine is not None:
+            if not (project_id or "").strip():
+                raise ValueError("Please select or create an authorized project before scanning.")
             chk = scope_engine.check_target(project_id, norm_ip, "service_enum")
             if not chk.allowed:
                 out_of_scope.append({"ip": norm_ip, "ports": ",".join(map(str, parsed_ports)), "reason": chk.reason})
@@ -241,7 +245,9 @@ def validate_url_list(
         seen.add(norm)
 
         parsed = urlparse(norm)
-        if scope_engine and project_id:
+        if scope_engine is not None:
+            if not (project_id or "").strip():
+                raise ValueError("Please select or create an authorized project before scanning.")
             chk = scope_engine.check_target(project_id, norm, "web_assessment")
             if not chk.allowed:
                 out_of_scope.append({"url": norm, "host": parsed.hostname or "", "reason": chk.reason})

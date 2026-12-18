@@ -1,7 +1,7 @@
 """
 Celery task queue configuration for Docker Compose modular workers
 (worker-orchestrator, worker-network, worker-web, worker-cloud).
-Falls back cleanly to in-process TaskEngine when CYBERRECONIX_REDIS_URL is unset.
+Falls back cleanly to in-process TaskEngine when FLAWHAWK_REDIS_URL is unset.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from celery import Celery
 from app.config import REDIS_URL
 
 celery_app = Celery(
-    "cyberreconix",
+    "flawhawk",
     broker=REDIS_URL or "memory://",
     backend=REDIS_URL or "cache+memory://",
 )
@@ -28,20 +28,20 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_track_started=True,
     task_routes={
-        "cyberreconix.network.*": {"queue": "network"},
-        "cyberreconix.web.*": {"queue": "web"},
-        "cyberreconix.cloud.*": {"queue": "cloud"},
-        "cyberreconix.orchestrator.*": {"queue": "orchestrator"},
+        "flawhawk.network.*": {"queue": "network"},
+        "flawhawk.web.*": {"queue": "web"},
+        "flawhawk.cloud.*": {"queue": "cloud"},
+        "flawhawk.orchestrator.*": {"queue": "orchestrator"},
     },
 )
 
 
-@celery_app.task(name="cyberreconix.orchestrator.health_ping")
+@celery_app.task(name="flawhawk.orchestrator.health_ping")
 def worker_health_ping(worker_name: str = "orchestrator") -> Dict[str, Any]:
     return {"status": "ok", "worker": worker_name}
 
 
-@celery_app.task(name="cyberreconix.network.run_network_audit")
+@celery_app.task(name="flawhawk.network.run_network_audit")
 def celery_network_audit(project_id: str, targets: list[str], ports: list[int] | None = None) -> Dict[str, Any]:
     from app.container import AppContainer
     from app.services.network_assessor import NetworkAssessor
@@ -52,7 +52,7 @@ def celery_network_audit(project_id: str, targets: list[str], ports: list[int] |
     return {"project_id": project_id, "audited_count": len(results)}
 
 
-@celery_app.task(name="cyberreconix.web.run_web_assessment")
+@celery_app.task(name="flawhawk.web.run_web_assessment")
 def celery_web_assessment(project_id: str, urls: list[str]) -> Dict[str, Any]:
     from app.container import AppContainer
 
@@ -66,7 +66,7 @@ def celery_web_assessment(project_id: str, urls: list[str]) -> Dict[str, Any]:
     return {"project_id": project_id, "results": results}
 
 
-@celery_app.task(name="cyberreconix.network.run_nmap_scan")
+@celery_app.task(name="flawhawk.network.run_nmap_scan")
 def celery_nmap_scan(
     scan_kind: str,
     target_ip: str,
@@ -129,7 +129,7 @@ def celery_nmap_scan(
     }
 
 
-@celery_app.task(name="cyberreconix.cloud.run_trivy_scan")
+@celery_app.task(name="flawhawk.cloud.run_trivy_scan")
 def celery_cloud_trivy(project_id: str, target_type: str, target: str) -> Dict[str, Any]:
     from app.container import AppContainer
 

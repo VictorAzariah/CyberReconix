@@ -1,4 +1,4 @@
-"""Pydantic schemas for CyberReconix API, scan profiles, checklists, AI, and evidence."""
+"""Pydantic schemas for FlawHawk API, scan profiles, checklists, AI, and evidence."""
 
 from __future__ import annotations
 
@@ -107,6 +107,8 @@ class Mode1ScanRequest(BaseModel):
     approve_high_risk_intrusive: bool = False
     custom_wordlist: Optional[str] = None
     custom_nmap_flags: List[str] = Field(default_factory=list)
+    specific_cve: str = ""
+    custom_tool_args: Dict[str, str] = Field(default_factory=dict)
 
 
 class Mode2ScanRequest(BaseModel):
@@ -124,6 +126,8 @@ class Mode2ScanRequest(BaseModel):
     risk_level: RiskLevel = "low"
     approve_high_risk_intrusive: bool = False
     custom_wordlist: Optional[str] = None
+    specific_cve: str = ""
+    custom_tool_args: Dict[str, str] = Field(default_factory=dict)
 
 
 class Mode3ScanRequest(BaseModel):
@@ -148,6 +152,7 @@ class Mode3ScanRequest(BaseModel):
     burp_proxy_url: str = ""
     dir_tool_preference: Literal["auto", "builtin", "pathplunderer", "gobuster", "feroxbuster"] = "auto"
     custom_wordlist: Optional[str] = None
+    custom_tool_args: Dict[str, str] = Field(default_factory=dict)
 
 
 class ApiAssessmentRequest(BaseModel):
@@ -160,11 +165,14 @@ class ApiAssessmentRequest(BaseModel):
     run_kiterunner: bool = True
     run_js_discovery: bool = True
     run_nuclei: bool = True
+    run_schemathesis: bool = True
+    run_pynt: bool = True
     run_sqli_check: bool = False
     sqli_engine: Literal["auto", "sqlmap", "ghauri"] = "auto"
     risk_level: RiskLevel = "low"
     approve_high_risk_intrusive: bool = False
     custom_wordlist: Optional[str] = None
+    custom_tool_args: Dict[str, str] = Field(default_factory=dict)
 
 
 class BloodHoundCollectionRequest(BaseModel):
@@ -252,6 +260,48 @@ class NetworkAuditRequest(BaseModel):
     checks: List[str] = Field(default_factory=lambda: ["ssh", "smb", "netbios", "ldap", "kerberos", "snmp", "ftp", "ftps", "nfs", "rpc", "rdp", "winrm", "telnet", "vnc", "databases", "oracle", "messaging", "infra_apis", "tls", "dns", "tftp", "vpn", "http_methods"])
     risk_level: RiskLevel = "low"
     approve_high_risk_intrusive: bool = False
+    specific_cve: str = ""
+    custom_tool_args: Dict[str, str] = Field(default_factory=dict)
+
+
+class ImportScanPreviewRequest(BaseModel):
+    project_id: str
+    raw_content: str
+    format: Literal["auto", "nmap_on", "nmap_xml", "nmap_gnmap", "nessus_csv", "nessus_xml"] = "auto"
+
+
+class ImportScanLaunchRequest(BaseModel):
+    project_id: str
+    raw_content: str
+    format: Literal["auto", "nmap_on", "nmap_xml", "nmap_gnmap", "nessus_csv", "nessus_xml"] = "auto"
+    confirm_ignore_out_of_scope: bool = False
+    run_service_enum: bool = False
+    run_network_audit: bool = True
+    run_web_discovery: bool = True
+    run_dir_discovery: bool = True
+    run_nuclei: bool = True
+    run_katana: bool = True
+    run_wapiti: bool = False
+    risk_level: RiskLevel = "low"
+    approve_high_risk_intrusive: bool = False
+    specific_cve: str = ""
+    custom_wordlist: Optional[str] = None
+    custom_tool_args: Dict[str, str] = Field(default_factory=dict)
+
+
+class GCloudConfigUpdate(BaseModel):
+    enabled: bool = False
+    bucket_uri: str = ""
+    prefix: str = "flawhawk-results"
+    gcp_project: str = ""
+
+
+class GCloudExportRequest(BaseModel):
+    project_id: str
+    format: Literal["html", "docx", "pdf", "json"] = "html"
+    bucket_uri: str = ""
+    run_id: Optional[str] = None
+    module: Optional[str] = None
 
 
 class BruteForceModuleRequest(BaseModel):
@@ -264,6 +314,7 @@ class BruteForceModuleRequest(BaseModel):
     rate_limit_rps: float = Field(default=2.0, ge=0.2, le=20.0)
     concurrency: int = Field(default=2, ge=1, le=8)
     explicit_approval: bool = False
+    custom_tool_args: Dict[str, str] = Field(default_factory=dict)
 
 
 class SubdomainScanRequest(BaseModel):
@@ -336,10 +387,13 @@ class CustomCommandPreviewRequest(BaseModel):
         "nmap", "nuclei", "pathplunderer", "endpointgalaxy", "trivy",
         "gobuster", "feroxbuster", "httpx", "zap", "katana", "wapiti",
         "offat", "ssh_audit", "sslscan", "subfinder", "dnsx", "whatweb",
-        "sqlmap", "ghauri", "kiterunner", "arjun", "bloodhound_python",
+        "sqlmap", "ghauri", "kiterunner", "arjun", "schemathesis", "pynt",
+        "nikto", "testssl", "gcloud", "bloodhound_python",
     ]
     project_id: Optional[str] = None
     target: str
+    preset: Literal["light", "normal", "aggressive", "wayback", "cve_lookup", "full_ports", "custom"] = "normal"
+    custom_args: str = ""
     options: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -391,5 +445,5 @@ class GlobalSettingsUpdate(BaseModel):
     custom_wordlist_path: str = ""
     burp_proxy_url: str = ""
     tool_paths: Dict[str, str] = Field(default_factory=dict)
-    report_organization: str = "CyberReconix Security Team"
-    github_repo: str = "VictorAzariah/CyberReconix"
+    report_organization: str = "FlawHawk Security Team"
+    github_repo: str = "VictorAzariah/FlawHawk"

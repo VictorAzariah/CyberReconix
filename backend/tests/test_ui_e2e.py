@@ -47,7 +47,7 @@ class _UiLabHandler(BaseHTTPRequestHandler):
             }).encode("utf-8")
             ctype = "application/json"
         else:
-            body = b"<html><head><title>CyberReconix UI Lab</title></head><body><h1>Lab App</h1></body></html>"
+            body = b"<html><head><title>FlawHawk UI Lab</title></head><body><h1>Lab App</h1></body></html>"
             ctype = "text/html"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
@@ -85,11 +85,11 @@ def test_ui_end_to_end_pitch_black_and_real_backend_flows(tmp_path):
     app_port = _free_port()
     data_dir = tmp_path / "ui_e2e_data"
     env = os.environ.copy()
-    env["CYBERRECONIX_DATA_DIR"] = str(data_dir)
+    env["FLAWHAWK_DATA_DIR"] = str(data_dir)
     env["PYTHONPATH"] = str(REPO_ROOT)
 
     start = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "cyberreconix.py"), "--start", "--daemon", "--host", "127.0.0.1", "--port", str(app_port)],
+        [sys.executable, str(REPO_ROOT / "flawhawk.py"), "--start", "--daemon", "--host", "127.0.0.1", "--port", str(app_port)],
         cwd=str(tmp_path),
         env=env,
         capture_output=True,
@@ -108,7 +108,7 @@ def test_ui_end_to_end_pitch_black_and_real_backend_flows(tmp_path):
                         break
             except Exception:
                 time.sleep(0.35)
-        assert ready, "CyberReconix server failed to become healthy for UI E2E test"
+        assert ready, "FlawHawk server failed to become healthy for UI E2E test"
 
         base_url = f"http://127.0.0.1:{app_port}"
 
@@ -256,7 +256,7 @@ def test_ui_end_to_end_pitch_black_and_real_backend_flows(tmp_path):
             browser.close()
     finally:
         subprocess.run(
-            [sys.executable, str(REPO_ROOT / "cyberreconix.py"), "--stop"],
+            [sys.executable, str(REPO_ROOT / "flawhawk.py"), "--stop"],
             cwd=str(tmp_path),
             env=env,
             capture_output=True,

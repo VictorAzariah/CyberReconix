@@ -1,4 +1,4 @@
-"""OS-protected credential storage and secret redaction utilities for CyberReconix."""
+"""OS-protected credential storage and secret redaction utilities for FlawHawk."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _dpapi_protect(raw: bytes) -> bytes:
     kernel32 = ctypes.windll.kernel32
     in_blob = _DATA_BLOB(len(raw), ctypes.create_string_buffer(raw, len(raw)))
     out_blob = _DATA_BLOB()
-    if not crypt32.CryptProtectData(ctypes.byref(in_blob), "CyberReconixSecret", None, None, None, 0, ctypes.byref(out_blob)):
+    if not crypt32.CryptProtectData(ctypes.byref(in_blob), "FlawHawkSecret", None, None, None, 0, ctypes.byref(out_blob)):
         raise OSError("Windows DPAPI CryptProtectData failed")
     try:
         return ctypes.string_at(out_blob.pbData, out_blob.cbData)

@@ -3,8 +3,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app:/app/backend:/app/backend/vendor/pathplunderer:/app/backend/vendor/endpointgalaxy \
-    CYBERRECONIX_DOCKER=1 \
-    CYBERRECONIX_DATA_DIR=/data
+    FLAWHAWK_DOCKER=1 \
+    FLAWHAWK_DATA_DIR=/data
 
 WORKDIR /app
 
@@ -32,8 +32,8 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY backend /app/backend
-COPY cyberreconix /app/cyberreconix
+COPY flawhawk /app/flawhawk
 COPY wordlists /app/wordlists
-COPY cyberreconix.py pyproject.toml /app/
+COPY flawhawk.py pyproject.toml /app/
 
 CMD ["celery", "-A", "app.core.celery_app", "worker", "-Q", "cloud", "--concurrency=1", "--loglevel=info"]

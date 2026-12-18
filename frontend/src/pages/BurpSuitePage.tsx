@@ -80,7 +80,7 @@ export function BurpSuitePage({
         <div>
           <h1 className="text-xl font-semibold text-zinc-100">Burp Suite Optional Integration</h1>
           <p className="text-xs text-zinc-400">
-            Dedicated CyberReconix proxy profile &amp; Pro REST issue correlation. Independently switchable; never alters global Windows OS proxy settings.
+            Dedicated FlawHawk proxy profile &amp; Pro REST issue correlation. Independently switchable; never alters global Windows OS proxy settings.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

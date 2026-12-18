@@ -1,7 +1,7 @@
 """
 Optional Burp Suite Integration Service:
 - Independently switchable (Enable / Disable toggle; never modifies global Windows OS proxy)
-- Dedicated CyberReconix HTTP proxy profile (default 127.0.0.1:8080, custom Burp CA cert support)
+- Dedicated FlawHawk HTTP proxy profile (default 127.0.0.1:8080, custom Burp CA cert support)
 - Automatic local Burp installation & version detection (Community vs Professional capability detection)
 - Encrypted REST API key storage via SecretVault
 - Connection test, proxy request forwarding for manual inspection, and REST API issue correlation
@@ -100,14 +100,14 @@ class BurpService:
             "limitations_notice": (
                 "Full Burp Suite Professional REST API v0.1 active/passive scanning, site crawling, stop control, and issue import available."
                 if is_pro
-                else "Burp Suite Community Edition supports CyberReconix Proxy forwarding, CA verification, and HTTP history capture, "
+                else "Burp Suite Community Edition supports FlawHawk Proxy forwarding, CA verification, and HTTP history capture, "
                 "but does NOT expose Burp Professional's headless REST v0.1 active scanner or automated issue export API."
             ),
             "notes": [
                 (
                     "Full Burp Suite Professional REST API v0.1 active/passive scanning, site crawling, stop control, and issue import available."
                     if is_pro
-                    else "Burp Suite Community Edition supports CyberReconix Proxy forwarding, CA verification, and HTTP history capture, "
+                    else "Burp Suite Community Edition supports FlawHawk Proxy forwarding, CA verification, and HTTP history capture, "
                     "but does NOT expose Burp Professional's headless REST v0.1 active scanner or automated issue export API."
                 )
             ],

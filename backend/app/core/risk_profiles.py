@@ -1,5 +1,5 @@
 """
-Risk-Based Assessment Profiles (LOW / MEDIUM / HIGH) for CyberReconix 2.0.
+Risk-Based Assessment Profiles (LOW / MEDIUM / HIGH) for FlawHawk 2.0.
 
 Unlike cosmetic UI labels, each risk level produces concrete differences across:
 - Nmap timing, script categories, UDP/service probe depth
@@ -10,10 +10,28 @@ Unlike cosmetic UI labels, each risk level produces concrete differences across:
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Literal
 
 RiskLevel = Literal["low", "medium", "high"]
+_CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+
+
+def validate_cve_ids(raw_cves: str) -> List[str]:
+    """Validate and normalize comma/whitespace-separated CVE identifiers (e.g. CVE-2024-6387)."""
+    if not (raw_cves or "").strip():
+        return []
+    tokens = [t.strip().upper() for t in re.split(r"[\s,;]+", raw_cves.strip()) if t.strip()]
+    out: List[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if not _CVE_ID_RE.match(tok):
+            raise ValueError(f"Invalid CVE identifier '{tok}'. Expected format CVE-YYYY-NNNN.")
+        if tok not in seen:
+            seen.add(tok)
+            out.append(tok)
+    return out
 
 # Forbidden across ALL risk levels (never auto-run DoS, destructive writes, or raw exploitation)
 ALWAYS_FORBIDDEN_NUCLEI_TAGS = ["dos", "fuzz", "intrusive", "exploit", "bruteforce", "brute-force"]

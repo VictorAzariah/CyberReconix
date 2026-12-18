@@ -376,7 +376,7 @@ class Database:
         self.database_url = (database_url if database_url is not None else DATABASE_URL).strip()
         self.is_postgres = self.database_url.startswith("postgres") and db_path is None
         if self.is_postgres and not HAS_PSYCOPG:
-            raise RuntimeError("CYBERRECONIX_DATABASE_URL points to PostgreSQL, but psycopg is not installed.")
+            raise RuntimeError("FLAWHAWK_DATABASE_URL points to PostgreSQL, but psycopg is not installed.")
         self.db_path = Path(db_path) if db_path else DB_PATH
         self._lock = threading.RLock()
         self.init_schema()
@@ -444,7 +444,7 @@ class Database:
     def _migrate_sqlite_columns(self, conn: _DBSession) -> None:
         if self.is_postgres:
             return
-        # Safe additive migrations for pre-existing CyberReconix/legacy databases
+        # Safe additive migrations for pre-existing FlawHawk/legacy databases
         migrations = [
             ("tasks", "checkpoint_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("tasks", "risk_level", "TEXT NOT NULL DEFAULT 'low'"),

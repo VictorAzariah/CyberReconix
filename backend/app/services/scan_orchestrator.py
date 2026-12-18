@@ -31,11 +31,11 @@ from app.adapters.offat_adapter import OffatAdapter, scan_source_routes_static
 from app.adapters.path_discovery import DirectoryDiscoveryService
 from app.adapters.sqli_adapter import SQLiAssessmentAdapter
 from app.adapters.wapiti_adapter import WapitiAdapter
-from app.adapters.web_tools import find_httpx_bin, find_wpscan_bin
+from app.adapters.web_tools import find_httpx_bin, find_wpscan_bin, split_safe_custom_args
 from app.config import REDIS_URL, detect_subdomain_wordlist
 from app.core.database import Database, row_to_dict, utcnow_iso
 from app.core.rate_limiter import HostRateGovernor
-from app.core.risk_profiles import get_risk_profile, validate_risk_request
+from app.core.risk_profiles import get_risk_profile, validate_cve_ids, validate_risk_request
 from app.core.scope_engine import ScopeEngine
 from app.core.security import SecretVault
 from app.core.task_engine import TaskContext, TaskEngine
@@ -45,6 +45,7 @@ from app.models.schemas import (
     BloodHoundCollectionRequest,
     BruteForceModuleRequest,
     CloudScanRequest,
+    ImportScanLaunchRequest,
     KatanaCrawlRequest,
     Mode1ScanRequest,
     Mode2ScanRequest,
@@ -61,6 +62,7 @@ from app.services.cloud_assessor import CloudAssessor
 from app.services.discovery import run_passive_subdomain_discovery
 from app.services.enterprise_intel import AssetRepository
 from app.services.findings_service import FindingsService
+from app.services.import_parsers import parse_imported_scan
 from app.services.js_analyzer import analyze_target_js_assets
 from app.services.network_assessor import NetworkAssessor, check_dns_zone_transfer
 from app.services.validators import validate_ip_list, validate_port_records, validate_url_list
@@ -156,13 +158,11 @@ class ScanOrchestrator:
                 exec_res = ExecutionResult(
                     command=[remote.get("command_str", f"worker-network:nmap:{scan_kind}")],
                     command_str=remote.get("command_str", f"worker-network:nmap:{scan_kind}"),
+                    working_directory="/app",
+                    tool_version=str(remote.get("tool_version", "")),
                     exit_code=int(remote.get("exit_code", 0)),
                     stdout="",
                     stderr="",
-                    tool_version=str(remote.get("tool_version", "")),
-                    working_dir="/app",
-                    started_at=utcnow_iso(),
-                    finished_at=utcnow_iso(),
                 )
                 return exec_res, hosts
             except Exception as exc:
@@ -170,7 +170,19 @@ class ScanOrchestrator:
                 return None
         return None
 
+    def _require_valid_project(self, project_id: str) -> str:
+        pid = (project_id or "").strip()
+        if not pid:
+            raise ValueError("Please select or create an authorized project before launching a scan.")
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT id FROM projects WHERE id = ?", (pid,)).fetchone()
+        if not row:
+            raise ValueError(f"Selected project '{pid}' does not exist. Create or select a valid project first.")
+        self.scope_engine.get_scope(pid)
+        return pid
+
     def _create_run(self, project_id: str, mode: str, targets_count: int, summary: str, risk_level: str = "low") -> str:
+        pid = self._require_valid_project(project_id)
         run_id = f"run-{uuid.uuid4().hex[:12]}"
         with self.db.connection() as conn:
             conn.execute(
@@ -178,9 +190,65 @@ class ScanOrchestrator:
                 INSERT INTO assessment_runs (id, project_id, mode, summary, status, targets_count, findings_count, risk_level, started_at)
                 VALUES (?, ?, ?, ?, 'running', ?, 0, ?, ?)
                 """,
-                (run_id, project_id, mode, summary, targets_count, risk_level or "low", utcnow_iso()),
+                (run_id, pid, mode, summary, targets_count, risk_level or "low", utcnow_iso()),
             )
         return run_id
+
+    async def _run_specific_cve_audit(
+        self,
+        ctx: TaskContext,
+        project_id: str,
+        run_id: str,
+        targets: List[str],
+        specific_cve: str,
+    ) -> int:
+        cves = validate_cve_ids(specific_cve)
+        if not cves or not targets:
+            return 0
+        nuclei = NucleiAdapter(self._get_custom_tool_paths().get("nuclei"))
+        if not nuclei.is_available():
+            ctx.log(f"Specific CVE test ({', '.join(cves)}) requested, but Nuclei binary is unavailable on this host.", level="WARN")
+            return 0
+        created = 0
+        ctx.update(phase=f"specific_cve_nuclei ({', '.join(cves)})", tool="nuclei")
+        for tgt in targets[:8]:
+            await ctx.checkpoint()
+            try:
+                res, n_findings = await nuclei.scan_specific_cve(ctx, tgt, ",".join(cves))
+                self._record_evidence(
+                    project_id=project_id,
+                    task_id=ctx.task_id,
+                    artifact_type="nuclei_specific_cve_jsonl",
+                    tool="nuclei",
+                    tool_version=res.tool_version,
+                    target=tgt,
+                    executed_command=res.command_str,
+                    summary=f"CVEs={','.join(cves)}, matches={len(n_findings)}, exit={res.exit_code}",
+                )
+                for nf in n_findings:
+                    self.findings.upsert_finding(
+                        project_id=project_id,
+                        asset=tgt,
+                        title=nf.name,
+                        description=nf.description or f"Targeted Nuclei CVE template match ({nf.template_id})",
+                        severity=nf.severity if nf.severity in ("critical", "high", "medium", "low") else "high",
+                        confidence="high",
+                        cve=nf.cve or cves[0],
+                        cwe=nf.cwe,
+                        evidence=f"Targeted CVE Check ({', '.join(cves)}) | Template: {nf.template_id} | Matched: {nf.matched_at}",
+                        affected_endpoint=nf.matched_at or tgt,
+                        detection_tool="nuclei",
+                        tool_version=res.tool_version,
+                        assessment_method=res.command_str,
+                        recommended_fix="Patch or mitigate the confirmed CVE according to vendor security advisories.",
+                        references=nf.reference,
+                        finding_category="cve_specific",
+                        assessment_run_id=run_id,
+                    )
+                    created += 1
+            except Exception as exc:
+                ctx.log(f"Specific CVE check on {tgt} warning: {exc}", level="WARN")
+        return created
 
     async def _evaluate_nmap_ports_cve_intel(
         self,
@@ -218,7 +286,7 @@ class ScanOrchestrator:
                     cvss=float(cvss_val) if cvss_val is not None else None,
                     evidence=f"Detected banner: {p.product} {p.version} {p.extrainfo} | CPE={intel.get('cpe') or 'n/a'} | Confidence={conf}{caveat}",
                     affected_endpoint=f"{target_ip}:{p.port}/{p.protocol}",
-                    detection_tool="cyberreconix_version_intel",
+                    detection_tool="flawhawk_version_intel",
                     assessment_method="Nmap Service/CPE Version Intelligence & Advisory Correlation",
                     evidence_source_type="version_intel",
                     reproduction_summary=f"Verify exact distro/upstream package patch level on port {p.port} ({p.product} {p.version}).",
@@ -301,6 +369,7 @@ class ScanOrchestrator:
         run_js_analysis: bool = True,
         run_sqli_check: bool = False,
         sqli_engine: str = "auto",
+        custom_tool_args: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         prof = get_risk_profile(risk_level)
         chk = self.scope_engine.check_target(project_id, url, "web_assessment")
@@ -372,7 +441,7 @@ class ScanOrchestrator:
                 cwe=f.get("cwe", ""),
                 evidence=f["evidence"],
                 affected_endpoint=f["affected_endpoint"],
-                detection_tool="cyberreconix_web_assessor",
+                detection_tool="flawhawk_web_assessor",
                 tool_version="2.0",
                 assessment_method="Stage 1 HTTP/TLS, Headers, Methods, CORS, Forms & CMS Hygiene Audit",
                 recommended_fix=f["recommended_fix"],
@@ -408,7 +477,7 @@ class ScanOrchestrator:
                     cvss=float(cvss_val) if cvss_val is not None else None,
                     evidence=f"Server header `{srv_hdr}` correlated with {ci['cve']}.",
                     affected_endpoint=url,
-                    detection_tool="cyberreconix_version_intel",
+                    detection_tool="flawhawk_version_intel",
                     evidence_source_type="version_intel",
                     assessment_method="HTTP Server Banner CVE Version Intelligence",
                     recommended_fix=f"Upgrade {w_intel['product']} or verify distributor patch backport status.",
@@ -445,7 +514,7 @@ class ScanOrchestrator:
                     cwe=f.get("cwe", ""),
                     evidence=f["evidence"],
                     affected_endpoint=f["affected_endpoint"],
-                    detection_tool="cyberreconix_auth_posture",
+                    detection_tool="flawhawk_auth_posture",
                     tool_version="1.0",
                     assessment_method="Non-intrusive Authentication & XML-RPC Configuration Check",
                     recommended_fix=f["recommended_fix"],
@@ -461,7 +530,8 @@ class ScanOrchestrator:
                 ctx.update(phase=f"stage2_nuclei_{prof.nuclei_mode}", tool="nuclei")
                 t0 = time.monotonic()
                 try:
-                    res, n_findings = await nuclei.scan_target(ctx, url, rate_limit_rps=float(prof.nuclei_rate_limit), risk_level=risk_level)
+                    extra_nuclei = split_safe_custom_args(str((custom_tool_args or {}).get("nuclei") or ""))
+                    res, n_findings = await nuclei.scan_target(ctx, url, rate_limit_rps=float(prof.nuclei_rate_limit), risk_level=risk_level, extra_args=extra_nuclei or None)
                     self.db.record_tool_execution("nuclei", status="completed" if res.exit_code == 0 else "failed", error=res.stderr[:200], duration_sec=time.monotonic() - t0)
                     self._record_evidence(
                         project_id=project_id, task_id=ctx.task_id, artifact_type="nuclei_jsonl",
@@ -667,7 +737,7 @@ class ScanOrchestrator:
         js_summary: Dict[str, Any] = {}
         if run_js_analysis and prof.enable_js_deep_scan:
             await ctx.checkpoint()
-            ctx.update(phase="stage5_js_ts_analysis", tool="cyberreconix_js_analyzer")
+            ctx.update(phase="stage5_js_ts_analysis", tool="flawhawk_js_analyzer")
             try:
                 js_summary = await analyze_target_js_assets(
                     ctx,
@@ -693,7 +763,7 @@ class ScanOrchestrator:
                         cwe=jf.get("cwe", ""),
                         evidence=jf["evidence"],
                         affected_endpoint=jf.get("affected_endpoint") or url,
-                        detection_tool="cyberreconix_js_analyzer",
+                        detection_tool="flawhawk_js_analyzer",
                         tool_version="2.0",
                         evidence_source_type="js_ts_analysis",
                         assessment_method="Static/Ast-Lite JS, TS & SourceMap Endpoint/Secret Inspection",
@@ -827,7 +897,9 @@ class ScanOrchestrator:
 
     # --- MODE 1: IP ADDRESS LIST (Profiles A & B) ---
     def launch_mode1(self, req: Mode1ScanRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
+        validate_cve_ids(req.specific_cve)
         val = validate_ip_list(req.raw_ips, scope_engine=self.scope_engine, project_id=req.project_id)
         if val["requires_confirmation"] and not req.confirm_ignore_invalid:
             raise ValueError("Invalid or out-of-scope IP entries detected; confirm before starting.")
@@ -964,7 +1036,7 @@ class ScanOrchestrator:
 
                     if req.run_network_audit and discovered_tcp_ports:
                         await ctx.checkpoint()
-                        ctx.update(phase="phase3b_network_service_audit", tool="cyberreconix_network_assessor")
+                        ctx.update(phase="phase3b_network_service_audit", tool="flawhawk_network_assessor")
                         net_res = await self.network_assessor.audit_targets(
                             ctx, req.project_id, [target_ip], ports=discovered_tcp_ports, service_map=port_services, risk_level=req.risk_level
                         )
@@ -983,7 +1055,7 @@ class ScanOrchestrator:
                                     cwe=f.get("cwe", ""),
                                     evidence=f["evidence"],
                                     affected_endpoint=f"{target_ip}:{f.get('port', '')}",
-                                    detection_tool="cyberreconix_network_assessor",
+                                    detection_tool="flawhawk_network_assessor",
                                     tool_version="2.0",
                                     assessment_method=f.get("method", "Non-destructive Protocol Audit"),
                                     recommended_fix=f["recommended_fix"],
@@ -1033,8 +1105,13 @@ class ScanOrchestrator:
                                     proxy_url=eff_proxy,
                                     parent_asset_id=ip_asset_id,
                                     risk_level=req.risk_level,
+                                    custom_tool_args=req.custom_tool_args,
                                 )
                                 web_results.append(wr)
+
+                    if req.specific_cve.strip():
+                        cve_targets = [w.get("url") for w in web_results if w.get("url")] or [target_ip]
+                        await self._run_specific_cve_audit(ctx, req.project_id, run_id, cve_targets, req.specific_cve)
 
                     self._finish_run(req.project_id, run_id, "completed")
                     return {
@@ -1064,7 +1141,9 @@ class ScanOrchestrator:
 
     # --- MODE 2: EXISTING PORT ENUMERATION RESULTS ---
     def launch_mode2(self, req: Mode2ScanRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
+        validate_cve_ids(req.specific_cve)
         val = validate_port_records(req.raw_records, scope_engine=self.scope_engine, project_id=req.project_id)
         if val["requires_confirmation"] and not req.confirm_ignore_invalid:
             raise ValueError("Invalid or out-of-scope records detected; confirm before starting.")
@@ -1166,7 +1245,7 @@ class ScanOrchestrator:
                                     cwe=f.get("cwe", ""),
                                     evidence=f["evidence"],
                                     affected_endpoint=f"{target_ip}:{f.get('port', '')}",
-                                    detection_tool="cyberreconix_network_assessor",
+                                    detection_tool="flawhawk_network_assessor",
                                     tool_version="2.0",
                                     assessment_method=f.get("method", "Non-destructive Protocol Audit"),
                                     recommended_fix=f["recommended_fix"],
@@ -1217,7 +1296,11 @@ class ScanOrchestrator:
                                     proxy_url=eff_proxy,
                                     parent_asset_id=ip_asset_id,
                                     risk_level=req.risk_level,
+                                    custom_tool_args=req.custom_tool_args,
                                 )
+
+                    if req.specific_cve.strip():
+                        await self._run_specific_cve_audit(ctx, req.project_id, run_id, web_urls or [target_ip], req.specific_cve)
 
                     self._finish_run(req.project_id, run_id, "completed")
                     return {"ip": target_ip, "ports_assessed": ports, "web_endpoints": web_urls}
@@ -1242,6 +1325,7 @@ class ScanOrchestrator:
 
     # --- MODE 3: WEB APPLICATION ASSESSMENT ---
     def launch_mode3(self, req: Mode3ScanRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
         val = validate_url_list(req.raw_urls, scope_engine=self.scope_engine, project_id=req.project_id)
         if val["requires_confirmation"] and not req.confirm_ignore_invalid:
@@ -1282,7 +1366,7 @@ class ScanOrchestrator:
                                 cwe=df.get("cwe", ""),
                                 evidence=df["evidence"],
                                 affected_endpoint=df["affected_endpoint"],
-                                detection_tool="cyberreconix_dns_audit",
+                                detection_tool="flawhawk_dns_audit",
                                 assessment_method="DNS AXFR & Nameserver Check",
                                 recommended_fix=df["recommended_fix"],
                                 assessment_run_id=run_id,
@@ -1311,6 +1395,7 @@ class ScanOrchestrator:
                         run_js_analysis=req.run_js_analysis,
                         run_sqli_check=req.run_sqli_check,
                         sqli_engine=req.sqli_engine,
+                        custom_tool_args=req.custom_tool_args,
                     )
                     self._finish_run(req.project_id, run_id, "completed")
                     return res
@@ -1335,7 +1420,11 @@ class ScanOrchestrator:
 
     # --- DEDICATED NETWORK SERVICE MISCONFIGURATION AUDIT ---
     def launch_network_audit(self, req: NetworkAuditRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
+        validate_cve_ids(req.specific_cve)
+        if not [t for t in req.targets if t.strip()]:
+            raise ValueError("Provide at least one authorized IP address or host.")
         run_id = self._create_run(req.project_id, "network_audit", len(req.targets), "Network Service Misconfiguration Assessment", risk_level=req.risk_level)
 
         async def _runner(ctx: TaskContext) -> Dict[str, Any]:
@@ -1366,7 +1455,7 @@ class ScanOrchestrator:
                             cwe=f.get("cwe", ""),
                             evidence=f["evidence"],
                             affected_endpoint=f"{hr['target']}:{f.get('port', '')}",
-                            detection_tool="cyberreconix_network_assessor",
+                            detection_tool="flawhawk_network_assessor",
                             tool_version="2.0",
                             assessment_method=f.get("method", "Non-destructive Protocol Audit"),
                             recommended_fix=f["recommended_fix"],
@@ -1374,6 +1463,16 @@ class ScanOrchestrator:
                             assessment_run_id=run_id,
                         )
                         total_f += 1
+                if req.specific_cve.strip():
+                    cve_tgts: List[str] = []
+                    for tgt in req.targets:
+                        for wp in (80, 443, 8080, 8443):
+                            if wp in (req.ports or []):
+                                scheme = "https" if wp in (443, 8443) else "http"
+                                cve_tgts.append(f"{scheme}://{tgt}" if wp in (80, 443) else f"{scheme}://{tgt}:{wp}")
+                    total_f += await self._run_specific_cve_audit(
+                        ctx, req.project_id, run_id, cve_tgts or req.targets, req.specific_cve
+                    )
                 ctx.update(findings_discovered=total_f)
                 self._finish_run(req.project_id, run_id, "completed")
                 return {"results": res, "findings_created": total_f}
@@ -1385,7 +1484,7 @@ class ScanOrchestrator:
             project_id=req.project_id,
             mode="network_audit",
             target=", ".join(req.targets),
-            tool="cyberreconix_network_assessor",
+            tool="flawhawk_network_assessor",
             operation="Network Service Misconfiguration Audit",
             runner=_runner,
             scan_config=req.model_dump(),
@@ -1396,6 +1495,7 @@ class ScanOrchestrator:
 
     # --- BRUTE FORCE / CONTENT DISCOVERY MODULE ---
     def launch_bruteforce_module(self, req: BruteForceModuleRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         if req.operation in ("subdomain_wordlist", "auth_posture") and not req.explicit_approval:
             raise ValueError(f"Operation '{req.operation}' requires explicit approval before launching.")
 
@@ -1483,7 +1583,7 @@ class ScanOrchestrator:
                         cwe=f.get("cwe", ""),
                         evidence=f["evidence"],
                         affected_endpoint=f["affected_endpoint"],
-                        detection_tool="cyberreconix_auth_posture",
+                        detection_tool="flawhawk_auth_posture",
                         assessment_method="Non-intrusive Authentication & XML-RPC Configuration Check",
                         recommended_fix=f["recommended_fix"],
                         assessment_run_id=run_id,
@@ -1507,6 +1607,7 @@ class ScanOrchestrator:
 
     # --- SUBDOMAIN DISCOVERY ---
     def launch_subdomain_discovery(self, req: SubdomainScanRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         domain = req.domain.strip().lower().rstrip(".")
         chk = self.scope_engine.check_target(req.project_id, domain, "subdomain_passive", allow_passive_unscoped_domain=True)
         if not chk.allowed:
@@ -1575,7 +1676,7 @@ class ScanOrchestrator:
                         cwe="CWE-350",
                         evidence=f"Subdomain {dc['subdomain']} CNAME -> {dc['cname_target']} has no A/AAAA resolution.",
                         affected_endpoint=dc["subdomain"],
-                        detection_tool="cyberreconix_dns_analyzer",
+                        detection_tool="flawhawk_dns_analyzer",
                         assessment_method="Passive DNS CNAME & A/AAAA verification",
                         recommended_fix="Verify external CNAME ownership and remove stale DNS records.",
                         assessment_run_id=run_id,
@@ -1591,7 +1692,7 @@ class ScanOrchestrator:
             project_id=req.project_id,
             mode="subdomain",
             target=domain,
-            tool="cyberreconix_dns + endpointgalaxy",
+            tool="flawhawk_dns + endpointgalaxy",
             operation="Subdomain & DNS Intelligence",
             runner=_runner,
             scan_config=req.model_dump(),
@@ -1600,6 +1701,7 @@ class ScanOrchestrator:
 
     # --- CLOUD ASSESSMENT ---
     def launch_cloud_assessment(self, req: CloudScanRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
         run_id = self._create_run(req.project_id, "cloud", len(req.domains) + len(req.scoped_storage_urls) + len(req.local_trivy_targets), "Cloud & Container Security Assessment", risk_level=req.risk_level)
 
@@ -1651,7 +1753,7 @@ class ScanOrchestrator:
                                 cwe=f.get("cwe", ""),
                                 evidence=f["evidence"],
                                 affected_endpoint=f["affected_endpoint"],
-                                detection_tool="cyberreconix_cloud_metadata",
+                                detection_tool="flawhawk_cloud_metadata",
                                 assessment_method="Read-only HEAD metadata check on explicitly scoped cloud storage resource",
                                 recommended_fix=f["recommended_fix"],
                                 finding_category="cloud",
@@ -1703,6 +1805,7 @@ class ScanOrchestrator:
 
     # --- 9-STAGE RED TEAM RECONNAISSANCE WORKFLOW ---
     def launch_redteam_recon(self, req: RedTeamReconRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
         domains = sorted({d.strip().lower().rstrip(".") for d in ([req.primary_domain] + req.additional_domains) if d.strip()})
         run_id = self._create_run(req.project_id, "redteam", len(domains), f"Red Team 9-Stage Recon for {req.company_name or req.primary_domain}", risk_level=req.risk_level)
@@ -1778,7 +1881,7 @@ class ScanOrchestrator:
                             cwe=df.get("cwe", ""),
                             evidence=df["evidence"],
                             affected_endpoint=df["affected_endpoint"],
-                            detection_tool="cyberreconix_dns_audit",
+                            detection_tool="flawhawk_dns_audit",
                             assessment_method="Authoritative Nameserver AXFR Check",
                             recommended_fix=df["recommended_fix"],
                             assessment_run_id=run_id,
@@ -1845,7 +1948,7 @@ class ScanOrchestrator:
                                     cwe=f.get("cwe", ""),
                                     evidence=f["evidence"],
                                     affected_endpoint=f"{hr['target']}:{f.get('port', '')}",
-                                    detection_tool="cyberreconix_network_assessor",
+                                    detection_tool="flawhawk_network_assessor",
                                     assessment_method=f.get("method", "Non-destructive Protocol Audit"),
                                     recommended_fix=f["recommended_fix"],
                                     finding_category="redteam",
@@ -1885,6 +1988,7 @@ class ScanOrchestrator:
 
     # --- DEFENSIVE AUTHENTICATION POSTURE ---
     def launch_auth_posture(self, req: AuthPostureRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         if not req.explicit_approval:
             raise ValueError("Authentication security posture checks require explicit user approval per run.")
         run_id = self._create_run(req.project_id, "auth_posture", len(req.target_urls), "Defensive Authentication & XML-RPC Posture Check")
@@ -1911,7 +2015,7 @@ class ScanOrchestrator:
                             cwe=f.get("cwe", ""),
                             evidence=f["evidence"],
                             affected_endpoint=f["affected_endpoint"],
-                            detection_tool="cyberreconix_auth_posture",
+                            detection_tool="flawhawk_auth_posture",
                             assessment_method="Non-intrusive Authentication & XML-RPC Configuration Check",
                             recommended_fix=f["recommended_fix"],
                             assessment_run_id=run_id,
@@ -1926,7 +2030,7 @@ class ScanOrchestrator:
             project_id=req.project_id,
             mode="auth_posture",
             target=", ".join(req.target_urls),
-            tool="cyberreconix_auth_posture",
+            tool="flawhawk_auth_posture",
             operation="Authentication Configuration & XML-RPC Posture Audit",
             runner=_runner,
             scan_config=req.model_dump(),
@@ -2214,6 +2318,8 @@ class ScanOrchestrator:
             res = self.launch_api_assessment(ApiAssessmentRequest(**cfg))
         elif mode == "bloodhound":
             res = self.launch_bloodhound_collection(BloodHoundCollectionRequest(**cfg))
+        elif mode == "imported_scan_followup":
+            res = self.launch_imported_scan_followup(ImportScanLaunchRequest(**cfg))
         else:
             raise ValueError(f"Task mode '{mode}' does not support individual restart.")
 
@@ -2227,6 +2333,7 @@ class ScanOrchestrator:
 
     # --- DEDICATED API SECURITY ASSESSMENT MODULE (v2.0) ---
     def launch_api_assessment(self, req: ApiAssessmentRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
         chk = self.scope_engine.check_target(req.project_id, req.target_url, "web_assessment")
         if not chk.allowed:
@@ -2238,7 +2345,7 @@ class ScanOrchestrator:
 
         async def _runner(ctx: TaskContext) -> Dict[str, Any]:
             try:
-                ctx.update(phase="api_spec_and_endpoint_discovery", status="running", tool="cyberreconix_api_assessor + kiterunner")
+                ctx.update(phase="api_spec_and_endpoint_discovery", status="running", tool="flawhawk_api_assessor + kiterunner")
                 api_res = await self.api_assessor.assess_api(
                     ctx,
                     base_url=req.target_url,
@@ -2248,6 +2355,8 @@ class ScanOrchestrator:
                     secondary_auth_header=req.secondary_auth_header,
                     run_kiterunner=req.run_kiterunner and prof.enable_kiterunner_discovery,
                     run_js_discovery=False,
+                    run_schemathesis=req.run_schemathesis,
+                    run_pynt=req.run_pynt,
                     rate_limit_rps=min(self.scope_engine.get_scope(req.project_id).rate_limit_rps, 10.0 if req.risk_level != "low" else 4.0),
                     proxy_url=eff_proxy,
                     wordlist_path=req.custom_wordlist,
@@ -2259,7 +2368,7 @@ class ScanOrchestrator:
                 findings_cnt = 0
 
                 if req.run_js_discovery:
-                    ctx.update(phase="api_js_endpoint_extraction", tool="cyberreconix_js_analyzer")
+                    ctx.update(phase="api_js_endpoint_extraction", tool="flawhawk_js_analyzer")
                     js_res = await analyze_target_js_assets(ctx, self.rate_governor, req.target_url, proxy_url=eff_proxy)
                     for jf in js_res.get("findings") or []:
                         self.findings.upsert_finding(
@@ -2275,7 +2384,7 @@ class ScanOrchestrator:
                             cwe=jf.get("cwe", ""),
                             evidence=jf["evidence"],
                             affected_endpoint=jf.get("affected_endpoint") or req.target_url,
-                            detection_tool="cyberreconix_js_analyzer",
+                            detection_tool="flawhawk_js_analyzer",
                             evidence_source_type="js_ts_analysis",
                             finding_category="api",
                             assessment_run_id=run_id,
@@ -2296,7 +2405,7 @@ class ScanOrchestrator:
                         cwe=af.get("cwe", ""),
                         evidence=af["evidence"],
                         affected_endpoint=af.get("affected_endpoint") or req.target_url,
-                        detection_tool="cyberreconix_api_assessor",
+                        detection_tool="flawhawk_api_assessor",
                         tool_version="2.0",
                         assessment_method="OWASP API Security Top 10 & Schema Audit",
                         recommended_fix=af["recommended_fix"],
@@ -2311,7 +2420,8 @@ class ScanOrchestrator:
                 if req.run_nuclei and nuclei.is_available():
                     ctx.update(phase=f"api_nuclei_{prof.nuclei_mode}", tool="nuclei")
                     try:
-                        res, n_findings = await nuclei.scan_target(ctx, req.target_url, rate_limit_rps=float(prof.nuclei_rate_limit), risk_level=req.risk_level)
+                        extra_nuclei = split_safe_custom_args(str((req.custom_tool_args or {}).get("nuclei") or ""))
+                        res, n_findings = await nuclei.scan_target(ctx, req.target_url, rate_limit_rps=float(prof.nuclei_rate_limit), risk_level=req.risk_level, extra_args=extra_nuclei or None)
                         for nf in n_findings:
                             self.findings.upsert_finding(
                                 project_id=req.project_id,
@@ -2399,6 +2509,7 @@ class ScanOrchestrator:
 
     # --- OPTIONAL BLOODHOUND / BLOODHOUND-PYTHON AD RECON (v2.0) ---
     def launch_bloodhound_collection(self, req: BloodHoundCollectionRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
         if not req.explicit_authorization:
             raise ValueError("BloodHound AD collection requires explicit scope confirmation and authorization.")
         chk = self.scope_engine.check_target(req.project_id, req.domain, "subdomain_active")
@@ -2473,3 +2584,212 @@ class ScanOrchestrator:
             module="redteam",
         )
         return {"run_id": run_id, "task_ids": [tid]}
+
+    # --- IMPORTED NMAP (-oN/-oX/-oG) & NESSUS (.csv/.nessus) FOLLOW-UP ---
+    def launch_imported_scan_followup(self, req: ImportScanLaunchRequest) -> Dict[str, Any]:
+        self._require_valid_project(req.project_id)
+        validate_risk_request(req.risk_level, req.approve_high_risk_intrusive)
+        validate_cve_ids(req.specific_cve)
+        parsed = parse_imported_scan(
+            req.raw_content,
+            fmt=req.format,
+            scope_engine=self.scope_engine,
+            project_id=req.project_id,
+        )
+        if parsed["requires_confirmation"] and not req.confirm_ignore_out_of_scope:
+            raise ValueError("Uploaded scan contains out-of-scope hosts; confirm ignoring out-of-scope hosts before proceeding.")
+        if not parsed["in_scope_hosts"]:
+            raise ValueError("No valid in-scope hosts or ports found in the uploaded scan file.")
+
+        run_id = self._create_run(
+            req.project_id,
+            f"import_{parsed['detected_format']}",
+            len(parsed["in_scope_hosts"]),
+            f"Follow-up assessment on {len(parsed['in_scope_hosts'])} host(s) imported from {parsed['detected_format']}",
+            risk_level=req.risk_level,
+        )
+        task_ids: List[str] = []
+
+        for host_rec in parsed["in_scope_hosts"]:
+            target_ip = host_rec["host"]
+            ports_recs = host_rec.get("ports") or []
+            tcp_ports = sorted({int(p["port"]) for p in ports_recs if p.get("protocol", "tcp") == "tcp"})
+            port_services = {int(p["port"]): str(p.get("service") or "") for p in ports_recs if p.get("port")}
+            imported_findings = host_rec.get("imported_findings") or []
+
+            async def _runner(
+                ctx: TaskContext,
+                hip: str = target_ip,
+                p_recs: List[Dict[str, Any]] = ports_recs,
+                t_ports: List[int] = tcp_ports,
+                psvc: Dict[int, str] = port_services,
+                imp_f: List[Dict[str, Any]] = imported_findings,
+            ) -> Dict[str, Any]:
+                try:
+                    ip_asset_id = self.assets.upsert_asset(
+                        project_id=req.project_id,
+                        asset_type="ip",
+                        value=hip,
+                        ip_address=hip,
+                        verification_status="verified",
+                        discovery_source=f"import_{parsed['detected_format']}",
+                    )
+                    nmap_ports: List[NmapPortRecord] = []
+                    for pr in p_recs:
+                        pnum = int(pr["port"])
+                        proto = str(pr.get("protocol") or "tcp")
+                        svc = str(pr.get("service") or "")
+                        ver = str(pr.get("version") or "")
+                        self.db.upsert_discovered_port(
+                            project_id=req.project_id,
+                            assessment_run_id=run_id,
+                            ip_address=hip,
+                            port=pnum,
+                            protocol=proto,
+                            state=str(pr.get("state") or "open"),
+                            nmap_service=svc,
+                            nmap_version=ver,
+                            web_status="pending",
+                        )
+                        svc_id = self.assets.upsert_asset(
+                            project_id=req.project_id,
+                            asset_type="service",
+                            value=f"{hip}:{pnum}/{proto}",
+                            ip_address=hip,
+                            port=pnum,
+                            protocol=proto,
+                            service_name=svc,
+                            service_version=ver,
+                            discovery_source=f"import_{parsed['detected_format']}",
+                        )
+                        self.assets.add_edge(req.project_id, ip_asset_id, svc_id, "exposes_service")
+                        nmap_ports.append(
+                            NmapPortRecord(
+                                port=pnum,
+                                protocol=proto,
+                                state="open",
+                                service_name=svc,
+                                product=svc if ver else "",
+                                version=ver,
+                            )
+                        )
+
+                    for nf in imp_f:
+                        self.findings.upsert_finding(
+                            project_id=req.project_id,
+                            asset=hip,
+                            ip_address=hip,
+                            port=nf.get("port"),
+                            service=nf.get("protocol") or "",
+                            title=nf["title"],
+                            description=nf.get("description") or nf["title"],
+                            severity=nf.get("severity") or "informational",
+                            confidence="medium",
+                            cve=nf.get("cve") or "",
+                            evidence=nf.get("evidence") or "",
+                            affected_endpoint=f"{hip}:{nf.get('port') or ''}".rstrip(":"),
+                            detection_tool=parsed["detected_format"],
+                            assessment_method=f"Imported {parsed['detected_format']} report",
+                            recommended_fix=nf.get("recommended_fix") or "Verify and apply vendor remediation.",
+                            finding_category="imported",
+                            assessment_run_id=run_id,
+                        )
+
+                    if nmap_ports:
+                        await self._evaluate_nmap_ports_cve_intel(req.project_id, run_id, hip, nmap_ports)
+
+                    if req.run_network_audit and t_ports:
+                        await ctx.checkpoint()
+                        ctx.update(phase="imported_network_audit", tool="flawhawk_network_assessor")
+                        net_res = await self.network_assessor.audit_targets(
+                            ctx, req.project_id, [hip], ports=t_ports, service_map=psvc, risk_level=req.risk_level
+                        )
+                        for hr in net_res:
+                            for f in hr["findings"]:
+                                self.findings.upsert_finding(
+                                    project_id=req.project_id,
+                                    asset=hip,
+                                    ip_address=hip,
+                                    port=f.get("port"),
+                                    service=f.get("service", ""),
+                                    title=f["title"],
+                                    description=f["description"],
+                                    severity=f["severity"],
+                                    confidence=f["confidence"],
+                                    cwe=f.get("cwe", ""),
+                                    evidence=f["evidence"],
+                                    affected_endpoint=f"{hip}:{f.get('port', '')}",
+                                    detection_tool="flawhawk_network_assessor",
+                                    assessment_method=f.get("method", "Protocol Posture Check"),
+                                    recommended_fix=f["recommended_fix"],
+                                    finding_category="network",
+                                    assessment_run_id=run_id,
+                                )
+
+                    web_urls: List[str] = []
+                    if req.run_web_discovery and t_ports:
+                        ctx.update(phase="imported_web_detection")
+                        eff_proxy = self.burp.get_active_proxy_url() if self.burp else ""
+                        for port_num in t_ports:
+                            await ctx.checkpoint()
+                            known_svc = psvc.get(port_num, "")
+                            probe = await self.web_assessor.probe_port_for_web(hip, port_num, known_service=known_svc, proxy_url=eff_proxy)
+                            self.db.upsert_discovered_port(
+                                project_id=req.project_id,
+                                assessment_run_id=run_id,
+                                ip_address=hip,
+                                port=port_num,
+                                protocol="tcp",
+                                state="open",
+                                nmap_service=known_svc,
+                                web_status=probe.get("web_status", "pending"),
+                                web_scheme=probe.get("scheme", ""),
+                                web_url=probe.get("url", ""),
+                                web_server=probe.get("server", ""),
+                                web_title=probe.get("title", ""),
+                                web_confidence=probe.get("confidence", "low"),
+                                error_detail=probe.get("error", ""),
+                            )
+                            if probe.get("is_web"):
+                                web_urls.append(probe["url"])
+                                await self._run_web_sequence(
+                                    ctx,
+                                    req.project_id,
+                                    run_id,
+                                    probe["url"],
+                                    ip_address=hip,
+                                    port=port_num,
+                                    run_dir=req.run_dir_discovery,
+                                    run_nuclei=req.run_nuclei,
+                                    run_katana=req.run_katana,
+                                    run_wapiti=req.run_wapiti,
+                                    custom_wordlist=req.custom_wordlist,
+                                    proxy_url=eff_proxy,
+                                    parent_asset_id=ip_asset_id,
+                                    risk_level=req.risk_level,
+                                    custom_tool_args=req.custom_tool_args,
+                                )
+
+                    if req.specific_cve.strip():
+                        await self._run_specific_cve_audit(ctx, req.project_id, run_id, web_urls or [hip], req.specific_cve)
+
+                    self._finish_run(req.project_id, run_id, "completed")
+                    return {"host": hip, "ports": t_ports, "web_endpoints": web_urls, "imported_findings": len(imp_f)}
+                except Exception:
+                    self._finish_run(req.project_id, run_id, "failed")
+                    raise
+
+            tid = self.task_engine.submit_task(
+                project_id=req.project_id,
+                mode="imported_scan_followup",
+                target=f"{target_ip} ({len(tcp_ports)} ports)",
+                tool=f"import:{parsed['detected_format']} + nuclei + web_assessor",
+                operation=f"Imported {parsed['detected_format']} Follow-Up Assessment",
+                runner=_runner,
+                scan_config=req.model_dump(),
+                risk_level=req.risk_level,
+                module="network",
+            )
+            task_ids.append(tid)
+
+        return {"run_id": run_id, "task_ids": task_ids, "parsed_summary": parsed}

@@ -16,7 +16,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from app.adapters.base import ExecutionResult, UnsafeArgumentError, probe_version, run_managed_subprocess
-from app.config import PATHPLUNDERER_WORDLISTS_DIR, find_executable
+from app.config import DEFAULT_KITERUNNER_ROUTES, KITERUNNER_WORDLISTS_DIR, PATHPLUNDERER_WORDLISTS_DIR, find_executable
 from app.core.rate_limiter import HostRateGovernor
 from app.core.task_engine import TaskContext
 
@@ -63,7 +63,14 @@ def find_kiterunner(custom_path: Optional[str] = None) -> Optional[str]:
     return find_executable(["kr", "kiterunner", "kr.exe"], extras)
 
 
-def default_api_wordlist() -> str:
+def default_api_wordlist(*, prefer_kite: bool = False) -> str:
+    if prefer_kite:
+        for cand in (
+            DEFAULT_KITERUNNER_ROUTES,
+            KITERUNNER_WORDLISTS_DIR / "routes-small.kite",
+        ):
+            if cand.is_file():
+                return str(cand)
     cand = PATHPLUNDERER_WORDLISTS_DIR / "api-endpoints.txt"
     if cand.is_file():
         return str(cand)
@@ -170,11 +177,11 @@ class KiterunnerAdapter:
         proxy_url: str = "",
         extra_args: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        wl = (custom_wordlist or "").strip() or default_api_wordlist()
+        wl = (custom_wordlist or "").strip() or default_api_wordlist(prefer_kite=bool(self.binary))
         if self.binary and wl and Path(wl).is_file():
             ver = await self.get_version()
             args = build_safe_kiterunner_command(self.binary, base_url, wl, extra_args=extra_args)
-            with tempfile.TemporaryDirectory(prefix="cyberreconix_kr_") as tmpdir:
+            with tempfile.TemporaryDirectory(prefix="flawhawk_kr_") as tmpdir:
                 res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
             if res.exit_code == 0 and res.stdout.strip():
                 eps = parse_kiterunner_json(res.stdout, base_url)
@@ -188,15 +195,16 @@ class KiterunnerAdapter:
                         "raw_output": res.stdout[:4000],
                     }
             if ctx:
-                ctx.log(f"Kiterunner returned exit={res.exit_code}; falling back to CyberReconix safe API route discovery.", level="WARN")
+                ctx.log(f"Kiterunner returned exit={res.exit_code}; falling back to FlawHawk safe API route discovery.", level="WARN")
 
-        # Built-in rate-governed API endpoint discovery fallback
+        # Built-in rate-governed API endpoint discovery fallback (always use text list if .kite binary file was targeted)
+        text_wl = wl if (wl and not wl.lower().endswith(".kite") and Path(wl).is_file()) else default_api_wordlist(prefer_kite=False)
         parsed = urlparse(base_url)
         host = parsed.hostname or base_url
         root = base_url.rstrip("/") + "/"
         routes: List[tuple[str, str]] = list(BUILTIN_COMMON_API_ROUTES)
-        if wl and Path(wl).is_file():
-            for ln in Path(wl).read_text(encoding="utf-8", errors="ignore").splitlines():
+        if text_wl and Path(text_wl).is_file():
+            for ln in Path(text_wl).read_text(encoding="utf-8", errors="ignore").splitlines():
                 w = ln.strip().lstrip("/")
                 if w and not w.startswith("#"):
                     routes.append(("GET", "/" + w))
@@ -229,14 +237,14 @@ class KiterunnerAdapter:
                                 status_code=r.status_code,
                                 content_length=len(r.content),
                                 content_type=r.headers.get("content-type", ""),
-                                source_tool="cyberreconix_api_prober",
+                                source_tool="flawhawk_api_prober",
                             )
                         )
                 except httpx.HTTPError:
                     continue
 
         return {
-            "tool_used": "cyberreconix_api_prober",
+            "tool_used": "flawhawk_api_prober",
             "command": f"internal:api_route_probe({base_url}, routes={len(seen)})",
             "tool_version": "2.0.0",
             "fallback_used": bool(self.binary),

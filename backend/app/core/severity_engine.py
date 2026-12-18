@@ -1,5 +1,5 @@
 """
-Deterministic Rule-Based Severity & CWE/OWASP Mapping Engine for CyberReconix.
+Deterministic Rule-Based Severity & CWE/OWASP Mapping Engine for FlawHawk.
 AI-suggested severities never override evidence, CVSS, exposure, or confidence rules.
 """
 

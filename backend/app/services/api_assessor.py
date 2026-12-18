@@ -1,5 +1,5 @@
 """
-Dedicated API Security Assessment Module (`api_assessor.py`) for CyberReconix 2.0:
+Dedicated API Security Assessment Module (`api_assessor.py`) for FlawHawk 2.0:
 1. API Discovery:
    - OpenAPI / Swagger v2 & v3 parsing
    - Postman Collection v2.x JSON import
@@ -20,11 +20,14 @@ import base64
 import json
 import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.adapters.api_tools import PyntAdapter, SchemathesisAdapter
 from app.adapters.kiterunner_adapter import KiterunnerAdapter
 from app.core.rate_limiter import HostRateGovernor
 from app.core.task_engine import TaskContext
@@ -206,6 +209,8 @@ class ApiAssessor:
     def __init__(self, rate_governor: HostRateGovernor) -> None:
         self.rate_governor = rate_governor
         self.kiterunner = KiterunnerAdapter()
+        self.schemathesis = SchemathesisAdapter()
+        self.pynt = PyntAdapter()
 
     async def assess_api(
         self,
@@ -218,9 +223,12 @@ class ApiAssessor:
         secondary_auth_header: str = "",
         run_kiterunner: bool = True,
         run_js_discovery: bool = True,
+        run_schemathesis: bool = True,
+        run_pynt: bool = True,
         rate_limit_rps: float = 2.0,
         proxy_url: str = "",
         wordlist_path: Optional[str] = None,
+        custom_wordlist: Optional[str] = None,
     ) -> Dict[str, Any]:
         parsed = urlparse(base_url)
         host = parsed.hostname or base_url
@@ -308,12 +316,13 @@ class ApiAssessor:
             findings.extend(js_res.get("findings") or [])
 
         # 5. Kiterunner / safe route discovery
+        eff_wordlist = custom_wordlist or wordlist_path
         if run_kiterunner:
             kr_res = await self.kiterunner.discover_routes(
                 ctx,
                 self.rate_governor,
                 base_url,
-                custom_wordlist=wordlist_path,
+                custom_wordlist=eff_wordlist,
                 rate_limit_rps=rate_limit_rps,
                 proxy_url=proxy_url,
             )
@@ -405,6 +414,41 @@ class ApiAssessor:
                 "recommended_fix": "Implement gateway/application rate limiting and return clear 429 Retry-After / RateLimit headers.",
             })
 
+        api_tools_meta: Dict[str, Any] = {
+            "schemathesis_installed": self.schemathesis.is_available(),
+            "pynt_installed": self.pynt.is_available(),
+            "kiterunner_installed": self.kiterunner.is_available(),
+        }
+        if run_schemathesis and self.schemathesis.is_available() and spec_text.strip() and (spec_meta or {}).get("spec_type") == "openapi":
+            try:
+                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+                    tf.write(spec_text)
+                    tmp_spec = tf.name
+                try:
+                    st_res = await self.schemathesis.audit_spec(
+                        ctx, tmp_spec, base_url, auth_header=auth_header, max_examples=5, rate_limit_rps=rate_limit_rps, timeout_sec=45.0
+                    )
+                    findings.extend(st_res.get("findings") or [])
+                    api_tools_meta["schemathesis"] = {k: v for k, v in st_res.items() if k != "findings"}
+                finally:
+                    Path(tmp_spec).unlink(missing_ok=True)
+            except Exception as exc:
+                api_tools_meta["schemathesis_error"] = str(exc)
+
+        if run_pynt and self.pynt.is_available() and spec_text.strip() and (spec_meta or {}).get("spec_type") == "postman":
+            try:
+                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+                    tf.write(spec_text)
+                    tmp_pm = tf.name
+                try:
+                    pynt_res = await self.pynt.check_collection(ctx, postman_file=tmp_pm, timeout_sec=90.0)
+                    findings.extend(pynt_res.get("findings") or [])
+                    api_tools_meta["pynt"] = {k: v for k, v in pynt_res.items() if k != "findings"}
+                finally:
+                    Path(tmp_pm).unlink(missing_ok=True)
+            except Exception as exc:
+                api_tools_meta["pynt_error"] = str(exc)
+
         interesting_params = classify_interesting_parameters(list(all_params))
         return {
             "base_url": base_url,
@@ -413,4 +457,5 @@ class ApiAssessor:
             "parameters": sorted(all_params),
             "interesting_parameters": interesting_params,
             "findings": findings,
+            "api_tools": api_tools_meta,
         }

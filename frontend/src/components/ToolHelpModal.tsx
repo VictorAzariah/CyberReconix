@@ -169,7 +169,7 @@ export function ToolHelpViewer({
 
           {data.usage_examples.length > 0 && (
             <div className="bg-[#050505] border border-zinc-800 rounded p-3 space-y-1">
-              <div className="font-semibold text-zinc-200">Safe CyberReconix Usage Examples</div>
+              <div className="font-semibold text-zinc-200">Safe FlawHawk Usage Examples</div>
               {data.usage_examples.map((ex, i) => (
                 <div key={i} className="font-mono text-[11px] text-cyan-300 break-all">$ {ex}</div>
               ))}

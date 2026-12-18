@@ -1,5 +1,5 @@
 """
-JavaScript & TypeScript Deep Security Analyzer (`js_analyzer.py`) for CyberReconix 2.0:
+JavaScript & TypeScript Deep Security Analyzer (`js_analyzer.py`) for FlawHawk 2.0:
 - Crawls referenced `.js`, `.mjs`, `.ts`, `.tsx`, minified JS bundles, and `.js.map` source maps
   strictly within authorized target scope
 - Extracts & deduplicates API endpoints, HTTP methods, query/body parameters, debug routes,

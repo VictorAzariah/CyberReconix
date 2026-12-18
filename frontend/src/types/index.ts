@@ -457,3 +457,62 @@ export interface ApiAssessmentRecord {
   findings_count: number
   created_at: string
 }
+
+export interface ToolPresetItem {
+  id: string
+  label: string
+  description: string
+  options: Record<string, unknown>
+  extra_args: string[]
+}
+
+export interface ImportScanPortItem {
+  port: number
+  protocol: string
+  state: string
+  service: string
+  version: string
+}
+
+export interface ImportScanHostRecord {
+  host: string
+  hostname: string
+  ports: ImportScanPortItem[]
+  imported_findings: Array<Record<string, unknown>>
+}
+
+export interface ImportScanOutOfScopeRecord {
+  host: string
+  reason: string
+  ports_count: number
+}
+
+export interface ImportScanPreview {
+  detected_format: string
+  total_hosts: number
+  in_scope_hosts: ImportScanHostRecord[]
+  out_of_scope_hosts: ImportScanOutOfScopeRecord[]
+  valid_records_text: string
+  total_open_ports: number
+  total_imported_findings: number
+  requires_confirmation: boolean
+}
+
+export interface GCloudConfig {
+  enabled: boolean
+  bucket_uri: string
+  prefix: string
+  gcp_project: string
+  last_sync_at: string
+  last_sync_uri: string
+}
+
+export interface GCloudStatus {
+  installed: boolean
+  executable_path?: string
+  authenticated: boolean
+  active_account: string | null
+  active_project: string | null
+  config: GCloudConfig
+  install_hint: string | null
+}

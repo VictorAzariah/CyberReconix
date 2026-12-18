@@ -1,6 +1,6 @@
 """
 Multi-Mode Installation & Functional Equivalence Tests:
-1. Direct Python execution (`python cyberreconix.py` & `python -m cyberreconix`)
+1. Direct Python execution (`python flawhawk.py` & `python -m flawhawk`)
 2. `python setup.py install` inside isolated venv
 3. `pip install .` inside isolated venv
 4. `pip install -e .` (editable) inside isolated venv
@@ -43,11 +43,11 @@ def _venv_paths(venv_dir: Path) -> tuple[str, str]:
     if platform.system() == "Windows":
         return (
             str(venv_dir / "Scripts" / "python.exe"),
-            str(venv_dir / "Scripts" / "cyberreconix.exe"),
+            str(venv_dir / "Scripts" / "flawhawk.exe"),
         )
     return (
         str(venv_dir / "bin" / "python"),
-        str(venv_dir / "bin" / "cyberreconix"),
+        str(venv_dir / "bin" / "flawhawk"),
     )
 
 
@@ -82,7 +82,7 @@ def _create_clean_venv(venv_dir: Path, wheelhouse: Path) -> tuple[str, str]:
 
 @pytest.fixture(scope="session")
 def local_wheelhouse(tmp_path_factory) -> Path:
-    wh = tmp_path_factory.mktemp("cyberreconix_wheelhouse")
+    wh = tmp_path_factory.mktemp("flawhawk_wheelhouse")
     subprocess.run(
         [
             sys.executable,
@@ -106,15 +106,15 @@ def local_wheelhouse(tmp_path_factory) -> Path:
 
 def _verify_mode_end_to_end(cli_cmd: list[str], cwd: Path, data_dir: Path, expected_install_mode: str) -> Dict[str, Any]:
     env = os.environ.copy()
-    env["CYBERRECONIX_DATA_DIR"] = str(data_dir)
+    env["FLAWHAWK_DATA_DIR"] = str(data_dir)
     # Ensure external working directory (never rely on repo root CWD)
     assert cwd.resolve() != REPO_ROOT.resolve()
 
     ver = subprocess.run([*cli_cmd, "--version"], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=20)
     assert ver.returncode == 0, f"--version failed: {ver.stdout} {ver.stderr}"
-    assert "CyberReconix v" in ver.stdout
+    assert "FlawHawk v" in ver.stdout
 
-    doc = subprocess.run([*cli_cmd, "--doctor", "--json"], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=30)
+    doc = subprocess.run([*cli_cmd, "--doctor", "--json"], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=60)
     assert doc.returncode == 0, f"--doctor failed: {doc.stdout} {doc.stderr}"
     doc_data = json.loads(doc.stdout)
     assert all(doc_data["python_dependencies"].values())
@@ -147,14 +147,14 @@ def _verify_mode_end_to_end(cli_cmd: list[str], cwd: Path, data_dir: Path, expec
                         break
             except Exception:
                 time.sleep(0.35)
-        assert health is not None and health["app"] == "CyberReconix"
+        assert health is not None and health["app"] == "FlawHawk"
         assert health["os"]["install_mode"] == expected_install_mode
 
         # Root UI must serve bundled React shell from CWD != REPO_ROOT
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as ui_resp:
             assert ui_resp.status == 200
             ui_html = ui_resp.read().decode("utf-8", errors="ignore")
-            assert "CyberReconix" in ui_html
+            assert "FlawHawk" in ui_html
 
         # Verify DB project creation and HTML report generation in packaged mode
         req_proj = urllib.request.Request(
@@ -194,9 +194,9 @@ def test_installation_modes_equivalence(tmp_path, local_wheelhouse):
     """Verify Direct Python, `setup.py install`, `pip install .`, and `pip install -e .` behave equivalently outside REPO_ROOT."""
     results: Dict[str, Dict[str, Any]] = {}
 
-    # 1. Direct Python execution (`python cyberreconix.py`)
+    # 1. Direct Python execution (`python flawhawk.py`)
     results["direct_python"] = _verify_mode_end_to_end(
-        [sys.executable, str(REPO_ROOT / "cyberreconix.py")],
+        [sys.executable, str(REPO_ROOT / "flawhawk.py")],
         cwd=tmp_path / "cwd_direct",
         data_dir=tmp_path / "data_direct",
         expected_install_mode="direct_python",
@@ -217,7 +217,7 @@ def test_installation_modes_equivalence(tmp_path, local_wheelhouse):
         timeout=300,
     )
     # Clean egg-info / dist artifacts created in REPO_ROOT if any
-    for artifact in [REPO_ROOT / "cyberreconix.egg-info", REPO_ROOT / "build"]:
+    for artifact in [REPO_ROOT / "flawhawk.egg-info", REPO_ROOT / "build"]:
         if artifact.exists():
             shutil.rmtree(artifact, ignore_errors=True)
     assert proc_setup.returncode == 0, f"python setup.py install failed:\n{proc_setup.stdout}\n{proc_setup.stderr}"

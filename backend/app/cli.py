@@ -1,6 +1,6 @@
 """
-CyberReconix Unified CLI supporting Direct Python (`cyberreconix.py` / `python -m cyberreconix`),
-installed console entry point (`cyberreconix`), and Docker Compose operations.
+FlawHawk Unified CLI supporting Direct Python (`flawhawk.py` / `python -m flawhawk`),
+installed console entry point (`flawhawk`), and Docker Compose operations.
 
 Exit codes:
   0  - Success / All checked tools healthy
@@ -48,6 +48,24 @@ from app.config import (  # noqa: E402
 )
 
 
+def _print_banner() -> None:
+    try:
+        from colorama import Fore, Style, init as colorama_init
+        colorama_init(autoreset=True)
+        c1, c2, c3, rst = Fore.CYAN + Style.BRIGHT, Fore.LIGHTWHITE_EX + Style.BRIGHT, Fore.GREEN + Style.BRIGHT, Style.RESET_ALL
+    except Exception:
+        c1 = c2 = c3 = rst = ""
+    art = (
+        f"{c1}   _____ _                 _   _                _    \n"
+        f"  |  ___| | __ ___      __| | | | __ ___      _| | __\n"
+        f"  | |_  | |/ _` \\ \\ /\\ / /| |_| |/ _` \\ \\ /\\ / / |/ /\n"
+        f"  |  _| | | (_| |\\ V  V / |  _  | (_| |\\ V  V /|   < \n"
+        f"  |_|   |_|\\__,_| \\_/\\_/  |_| |_|\\__,_| \\_/\\_/ |_|\\_\\{rst}\n"
+        f"  {c2}{APP_NAME} v{APP_VERSION}{rst} — {c3}{APP_TAGLINE}{rst}\n"
+    )
+    print(art)
+
+
 def _get_container():
     from app.container import AppContainer
     return AppContainer()
@@ -59,6 +77,7 @@ async def _run_check_tool_status(*, as_json: bool = False, strict: bool = False)
     if as_json:
         print(json.dumps(report, indent=2))
     else:
+        _print_banner()
         print(f"=== {APP_NAME} v{APP_VERSION} Tool Status (Read-Only) ===")
         print(f"OS: {report['platform']} | Install Mode: {detect_install_mode()} | Wordlists: {report['wordlists_count']}")
         print(f"{'Tool':<20} {'Installed':<10} {'Version':<12} {'Latest':<10} {'Method':<18} {'Health':<22} {'Docker':<9} {'KaliWSL':<8} {'Upd'}")
@@ -136,6 +155,7 @@ async def _run_doctor(*, as_json: bool = False) -> int:
     if as_json:
         print(json.dumps(diag, indent=2))
     else:
+        _print_banner()
         print(f"=== {APP_NAME} v{APP_VERSION} Preflight & Doctor ===")
         print(f"Mode: {diag['install_mode']} | OS: {diag['os']['system']} ({diag['os']['python']}) | In Venv: {in_venv}")
         print(f"Data Dir: {DATA_DIR} | Wordlists: {tools['wordlists_count']} | Frontend Built: {diag['frontend_built']}")
@@ -143,7 +163,7 @@ async def _run_doctor(*, as_json: bool = False) -> int:
         print(f"Python Deps OK: {all(pkg_status.values())} ({sum(pkg_status.values())}/{len(pkg_status)})")
         print(f"Tools Installed: {diag['tools_summary']['installed']}/{len(tools['tools'])}")
         if diag["tools_summary"]["missing"]:
-            print("Missing Optional External Tools (with built-in CyberReconix safe fallbacks remaining active):")
+            print("Missing Optional External Tools (with built-in FlawHawk safe fallbacks remaining active):")
             for t in tools["tools"]:
                 if not t["installed"]:
                     os_key = "windows" if platform.system() == "Windows" else "linux"
@@ -163,7 +183,7 @@ async def _run_update_cli(*, yes: bool = False, docker: bool = False, repo: Opti
     print(f"Install Mode: {status.get('install_mode')} | Remote: {status.get('git_remote') or target_slug}")
     print(f"Installed: v{status['installed_version']} | Latest: v{status['latest_version']}")
     if not status.get("update_available"):
-        print("CyberReconix is already up to date (or no newer release tag published).")
+        print("FlawHawk is already up to date (or no newer release tag published).")
         return 0
     if status.get("release_notes"):
         print("\nRelease notes:\n" + status["release_notes"][:1000])
@@ -220,12 +240,12 @@ def _run_restore(target: str) -> int:
 
 
 def _pid_file_path() -> Path:
-    custom_data = os.environ.get("CYBERRECONIX_DATA_DIR")
+    custom_data = os.environ.get("FLAWHAWK_DATA_DIR")
     base = Path(custom_data).resolve() if custom_data else PID_FILE_PATH.parent
-    return base / "cyberreconix.pid"
+    return base / "flawhawk.pid"
 
 
-def _stop_cyberreconix(*, docker: bool = False) -> int:
+def _stop_flawhawk(*, docker: bool = False) -> int:
     compose_file = PROJECT_ROOT / "docker-compose.yml"
     docker_bin = shutil.which("docker")
     if docker:
@@ -244,18 +264,20 @@ def _stop_cyberreconix(*, docker: bool = False) -> int:
             else:
                 os.kill(pid, signal.SIGTERM)
             pid_path.unlink(missing_ok=True)
-            print(f"Stopped CyberReconix background server (PID {pid}).")
+            print(f"Stopped FlawHawk background server (PID {pid}).")
             return 0
         except Exception as exc:
             print(f"[WARN] Could not stop PID from {pid_path}: {exc}")
             pid_path.unlink(missing_ok=True)
             return 1
 
-    print("No running CyberReconix local daemon detected (pass --docker to stop Docker Compose).")
+    print("No running FlawHawk local daemon detected (pass --docker to stop Docker Compose).")
     return 0
 
 
-def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: bool, docker: bool) -> int:
+def _start_flawhawk(*, host: str, port: int, open_browser: bool, daemon: bool, docker: bool) -> int:
+    if not daemon:
+        _print_banner()
     ensure_data_directories()
     if docker:
         compose_file = PROJECT_ROOT / "docker-compose.yml"
@@ -264,7 +286,7 @@ def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: boo
             return 1
         proc = subprocess.run(["docker", "compose", "-f", str(compose_file), "up", "-d", "--build"], check=False)
         if proc.returncode == 0:
-            print("CyberReconix Docker stack started at http://127.0.0.1:3000")
+            print("FlawHawk Docker stack started at http://127.0.0.1:3000")
             if open_browser:
                 webbrowser.open("http://127.0.0.1:3000")
         return proc.returncode
@@ -317,12 +339,12 @@ def _start_cyberreconix(*, host: str, port: int, open_browser: bool, daemon: boo
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cyberreconix",
+        prog="flawhawk",
         description=f"{APP_NAME} v{APP_VERSION} — {APP_TAGLINE}",
     )
-    parser.add_argument("--version", action="store_true", help="Print CyberReconix version and exit")
-    parser.add_argument("--start", action="store_true", help="Start CyberReconix web server (or Docker stack with --docker)")
-    parser.add_argument("--stop", action="store_true", help="Stop running CyberReconix background daemon or Docker stack")
+    parser.add_argument("--version", action="store_true", help="Print FlawHawk version and exit")
+    parser.add_argument("--start", action="store_true", help="Start FlawHawk web server (or Docker stack with --docker)")
+    parser.add_argument("--stop", action="store_true", help="Stop running FlawHawk background daemon or Docker stack")
     parser.add_argument("--daemon", action="store_true", help="Run server detached in background when used with --start")
     parser.add_argument("--docker", action="store_true", help="Target Docker Compose deployment for --start, --stop, --update, or --update-tools")
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"Bind address (default: {DEFAULT_HOST})")
@@ -332,7 +354,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--check-tool-status", action="store_true", help="Read-only tool, Docker, and Kali WSL health status check")
     parser.add_argument("--strict", action="store_true", help="Return exit code 10 from --check-tool-status if any optional tool is missing")
     parser.add_argument("--json", action="store_true", help="Emit structured JSON output for --doctor or --check-tool-status")
-    parser.add_argument("--update", action="store_true", help="Check GitHub releases, backup data, and safely update CyberReconix")
+    parser.add_argument("--update", action="store_true", help="Check GitHub releases, backup data, and safely update FlawHawk")
     parser.add_argument(
         "--break-system-packages",
         action="store_true",
@@ -375,9 +397,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.restore:
         return _run_restore(args.restore)
     if args.stop:
-        return _stop_cyberreconix(docker=args.docker)
+        return _stop_flawhawk(docker=args.docker)
 
-    return _start_cyberreconix(
+    return _start_flawhawk(
         host=args.host,
         port=args.port,
         open_browser=args.open_browser,

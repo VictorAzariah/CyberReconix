@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CyberReconix Unified Test Runner & Evidence-Backed Report Generator.
+FlawHawk Unified Test Runner & Evidence-Backed Report Generator.
 
 Provides separate commands requested in TESTING.md:
   python scripts/run_tests.py unit
@@ -36,9 +36,10 @@ SUITES: Dict[str, Tuple[str, List[str]]] = {
             "backend/tests/test_findings_reports.py",
             "backend/tests/test_task_engine.py",
             "backend/tests/test_adapters.py",
-            "backend/tests/test_cyberreconix_modules.py",
+            "backend/tests/test_flawhawk_modules.py",
             "backend/tests/test_advanced_tools_and_burp.py",
             "backend/tests/test_v2_features.py",
+            "backend/tests/test_v2_1_flawhawk.py",
         ],
     ),
     "integration": (
@@ -131,7 +132,7 @@ def _write_test_report(report_path: Path, suite_results: List[Tuple[str, int, Li
     total_all = total_pass + total_fail + total_skip
 
     lines = [
-        "# CyberReconix Automated Test Report",
+        "# FlawHawk Automated Test Report",
         "",
         f"- **Generated:** {now}",
         f"- **Host Platform:** {platform.system()} {platform.release()} ({platform.machine()})",
@@ -170,7 +171,7 @@ def _write_test_report(report_path: Path, suite_results: List[Tuple[str, int, Li
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CyberReconix Automated Test Suite Runner")
+    parser = argparse.ArgumentParser(description="FlawHawk Automated Test Suite Runner")
     parser.add_argument(
         "suite",
         choices=[*SUITES.keys(), "all"],

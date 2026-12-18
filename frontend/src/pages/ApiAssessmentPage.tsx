@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FileCode2, KeyRound, Play, ShieldCheck, Upload } from 'lucide-react'
 import { api } from '../api/client'
-import { ProjectProfileToolbar, RiskSelectorPanel } from '../components/AssessmentWidgets'
+import { NoProjectBanner, ProjectProfileToolbar, RiskSelectorPanel, ToolPresetOverrideBox } from '../components/AssessmentWidgets'
 import type { ApiAssessmentRecord, RiskLevel } from '../types'
 
 export function ApiAssessmentPage({
@@ -23,8 +23,12 @@ export function ApiAssessmentPage({
   const [runKiterunner, setRunKiterunner] = useState(true)
   const [runJsDiscovery, setRunJsDiscovery] = useState(true)
   const [runNuclei, setRunNuclei] = useState(true)
+  const [runSchemathesis, setRunSchemathesis] = useState(true)
+  const [runPynt, setRunPynt] = useState(true)
   const [runSqliCheck, setRunSqliCheck] = useState(false)
   const [sqliEngine, setSqliEngine] = useState<'auto' | 'sqlmap' | 'ghauri'>('auto')
+  const [customWordlist, setCustomWordlist] = useState('')
+  const [customToolArgs, setCustomToolArgs] = useState<Record<string, string>>({})
   const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
   const [approveHighRisk, setApproveHighRisk] = useState(false)
   const [history, setHistory] = useState<ApiAssessmentRecord[]>([])
@@ -81,8 +85,24 @@ export function ApiAssessmentPage({
           >
             OFFAT Help
           </button>
+          <button
+            type="button"
+            onClick={() => onOpenHelp('schemathesis')}
+            className="px-2.5 py-1.5 rounded bg-[#101010] border border-zinc-800 text-xs text-cyan-300"
+          >
+            Schemathesis Help
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenHelp('pynt')}
+            className="px-2.5 py-1.5 rounded bg-[#101010] border border-zinc-800 text-xs text-cyan-300"
+          >
+            Pynt Help
+          </button>
         </div>
       </div>
+
+      <NoProjectBanner selectedProjectId={selectedProjectId} />
 
       <RiskSelectorPanel
         module="api"
@@ -165,7 +185,7 @@ export function ApiAssessmentPage({
         <div className="flex flex-wrap items-center gap-4 text-zinc-300">
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={runKiterunner} onChange={(e) => setRunKiterunner(e.target.checked)} />
-            Kiterunner / Route Discovery
+            Kiterunner (<code className="text-cyan-300">routes.kite</code> bundled)
           </label>
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={runJsDiscovery} onChange={(e) => setRunJsDiscovery(e.target.checked)} />
@@ -174,6 +194,14 @@ export function ApiAssessmentPage({
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={runNuclei} onChange={(e) => setRunNuclei(e.target.checked)} />
             Nuclei API Check
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={runSchemathesis} onChange={(e) => setRunSchemathesis(e.target.checked)} />
+            Schemathesis OpenAPI Audit
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={runPynt} onChange={(e) => setRunPynt(e.target.checked)} />
+            Pynt API Security
           </label>
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={runSqliCheck} onChange={(e) => setRunSqliCheck(e.target.checked)} />
@@ -191,6 +219,25 @@ export function ApiAssessmentPage({
             </select>
           )}
         </div>
+
+        <div>
+          <label className="block text-zinc-400 mb-1">Optional Kiterunner / API Wordlist Override (Defaults to bundled <code>wordlists/kiterunner/routes.kite</code>)</label>
+          <input
+            value={customWordlist}
+            onChange={(e) => setCustomWordlist(e.target.value)}
+            placeholder="Leave empty for bundled routes.kite (or provide local wordlist filename/path)"
+            className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+          />
+        </div>
+
+        <ToolPresetOverrideBox
+          tools={['kiterunner', 'arjun', 'schemathesis', 'pynt', 'nuclei', 'offat']}
+          selectedProjectId={selectedProjectId}
+          defaultTarget={targetUrl.trim() || 'http://127.0.0.1:8080'}
+          customToolArgs={customToolArgs}
+          onChangeCustomToolArgs={setCustomToolArgs}
+          onOpenHelp={onOpenHelp}
+        />
 
         {err && <div className="p-2.5 rounded bg-red-950/60 border border-red-800 text-red-200">{err}</div>}
 
@@ -211,10 +258,14 @@ export function ApiAssessmentPage({
                   run_kiterunner: runKiterunner,
                   run_js_discovery: runJsDiscovery,
                   run_nuclei: runNuclei,
+                  run_schemathesis: runSchemathesis,
+                  run_pynt: runPynt,
                   run_sqli_check: runSqliCheck,
                   sqli_engine: sqliEngine,
                   risk_level: riskLevel,
                   approve_high_risk_intrusive: approveHighRisk,
+                  custom_wordlist: customWordlist.trim() || undefined,
+                  custom_tool_args: customToolArgs,
                 })
                 onLaunched()
               } catch (e) {

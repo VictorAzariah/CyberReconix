@@ -1,6 +1,6 @@
 # AI Privacy & Optional Local Inference (`v2.0.0`)
 
-CyberReconix treats AI strictly as an **optional, read-only analytical assistant**. All scanning, port/web detection, CVE version matching, and rule-based severity calculations run deterministically without AI.
+FlawHawk treats AI strictly as an **optional, read-only analytical assistant**. All scanning, port/web detection, CVE version matching, and rule-based severity calculations run deterministically without AI.
 
 ## Privacy Guardrails
 
