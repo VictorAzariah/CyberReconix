@@ -18,12 +18,6 @@
     <a href="AI_PRIVACY.md"><img src="https://img.shields.io/badge/local%20AI-qwen3.5%3A2b-A855F7?style=plastic&logo=ollama&logoColor=white&labelColor=111827" alt="Local AI qwen3.5:2b" /></a>
   </p>
 
-  <p>
-    <a href="https://github.com/VictorAzariah/FlawHawk/stargazers"><img src="https://img.shields.io/github/stars/VictorAzariah/FlawHawk?style=plastic&color=FACC15&logo=github&logoColor=white&labelColor=0D1117" alt="GitHub Stars" /></a>
-    <a href="https://github.com/VictorAzariah/FlawHawk/commits/main"><img src="https://img.shields.io/github/last-commit/VictorAzariah/FlawHawk?style=plastic&color=06B6D4&logo=git&logoColor=white&labelColor=0D1117" alt="Last Commit" /></a>
-    <a href="https://github.com/VictorAzariah/FlawHawk/issues"><img src="https://img.shields.io/github/issues/VictorAzariah/FlawHawk?style=plastic&color=22C55E&logo=github&logoColor=white&labelColor=0D1117" alt="Open Issues" /></a>
-  </p>
-
   <h3>Automated Attack-Surface Discovery &amp; Security Assessment Platform</h3>
   <p><strong>Find the Flaw. Prove the Risk.</strong> — Built for Windows, Kali Linux / WSL2, and Docker Compose.</p>
 </div>
