@@ -128,16 +128,6 @@ flawhawk --update-tools
 
 ---
 
-## Brand Identity (GitHub Animated Banners &amp; Monochrome Variants)
-
-<p align="center">
-  <img src="docs/branding/flawhawk-hero-bw.gif" alt="FlawHawk Monochrome Animated Banner" width="100%" />
-</p>
-
-| Color Shield Emblem (Web UI + GitHub) | Monochrome Shield Emblem (B&amp;W) | Alternate Minimalist Perched Hawk (B&amp;W) |
-| :---: | :---: | :---: |
-| <img src="docs/branding/flawhawk-logo.png" alt="FlawHawk Color Emblem" width="120" /> | <img src="docs/branding/flawhawk-logo-bw.png" alt="FlawHawk Monochrome Shield Emblem" width="120" /> | <img src="docs/branding/flawhawk-logo-minimal-bw.png" alt="FlawHawk Minimal B&W Emblem" width="120" /> |
-
 ## Documentation
 
 - [Installation Guide](INSTALLATION.md) | [Changelog](CHANGELOG.md)
