@@ -3,13 +3,26 @@
 
   <br/><br/>
 
-  <img src="https://img.shields.io/badge/version-2.2.0-06B6D4?style=for-the-badge" alt="Version v2.2.0" />
-  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Docker-Compose%209%20Containers-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker Compose" />
-  <img src="https://img.shields.io/badge/Tools-45%20Integrated-22C55E?style=for-the-badge" alt="45 Integrated Tools" />
-  <img src="https://img.shields.io/badge/Wordlists-76%20Bundled-F59E0B?style=for-the-badge" alt="76 Wordlists" />
-  <img src="https://img.shields.io/badge/Local%20AI-qwen3.5%3A2b-A855F7?style=for-the-badge" alt="Local AI qwen3.5:2b" />
-  <img src="https://img.shields.io/badge/License-MIT-E4E4E7?style=for-the-badge" alt="MIT License" />
+  <p>
+    <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-00B4D8?style=plastic&logo=python&logoColor=white&labelColor=1F2937" alt="Python 3.11+" /></a>
+    <a href="https://github.com/VictorAzariah/FlawHawk/releases/latest"><img src="https://img.shields.io/github/v/release/VictorAzariah/FlawHawk?label=version&color=EC4899&style=plastic&logo=github&logoColor=white&labelColor=1F2937" alt="Latest Release" /></a>
+    <a href="INSTALLATION.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20Docker-16A34A?style=plastic&logo=linux&logoColor=white&labelColor=1F2937" alt="Platform Linux | Windows | Docker" /></a>
+    <a href="THIRD_PARTY_LICENSES.md"><img src="https://img.shields.io/badge/license-MIT-64748B?style=plastic&logo=opensourceinitiative&logoColor=white&labelColor=1F2937" alt="MIT License" /></a>
+  </p>
+
+  <p>
+    <a href="DOCKER_SETUP.md"><img src="https://img.shields.io/badge/docker-9%20containers-0EA5E9?style=plastic&logo=docker&logoColor=white&labelColor=111827" alt="Docker Compose 9 Containers" /></a>
+    <a href="TOOL_INVENTORY.md"><img src="https://img.shields.io/badge/tools-45%20integrated-10B981?style=plastic&logo=kalilinux&logoColor=white&labelColor=111827" alt="45 Integrated Tools" /></a>
+    <a href="TOOL_INVENTORY.md"><img src="https://img.shields.io/badge/cloud-Prowler%20v5-F59E0B?style=plastic&logo=icloud&logoColor=white&labelColor=111827" alt="Prowler v5 CSPM" /></a>
+    <a href="TOOL_INVENTORY.md"><img src="https://img.shields.io/badge/wordlists-76%20bundled-8B5CF6?style=plastic&logo=gnubash&logoColor=white&labelColor=111827" alt="76 Bundled Wordlists" /></a>
+    <a href="AI_PRIVACY.md"><img src="https://img.shields.io/badge/local%20AI-qwen3.5%3A2b-A855F7?style=plastic&logo=ollama&logoColor=white&labelColor=111827" alt="Local AI qwen3.5:2b" /></a>
+  </p>
+
+  <p>
+    <a href="https://github.com/VictorAzariah/FlawHawk/stargazers"><img src="https://img.shields.io/github/stars/VictorAzariah/FlawHawk?style=plastic&color=FACC15&logo=github&logoColor=white&labelColor=0D1117" alt="GitHub Stars" /></a>
+    <a href="https://github.com/VictorAzariah/FlawHawk/commits/main"><img src="https://img.shields.io/github/last-commit/VictorAzariah/FlawHawk?style=plastic&color=06B6D4&logo=git&logoColor=white&labelColor=0D1117" alt="Last Commit" /></a>
+    <a href="https://github.com/VictorAzariah/FlawHawk/issues"><img src="https://img.shields.io/github/issues/VictorAzariah/FlawHawk?style=plastic&color=22C55E&logo=github&logoColor=white&labelColor=0D1117" alt="Open Issues" /></a>
+  </p>
 
   <h3>Automated Attack-Surface Discovery &amp; Security Assessment Platform</h3>
   <p><strong>Find the Flaw. Prove the Risk.</strong> — Built for Windows, Kali Linux / WSL2, and Docker Compose.</p>
