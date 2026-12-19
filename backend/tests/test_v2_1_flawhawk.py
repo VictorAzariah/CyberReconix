@@ -332,5 +332,5 @@ def test_brand_assets_static_files_and_report_crest(api_client):
     rep = client.get(f"/api/projects/{pid}/reports/html")
     assert rep.status_code == 200
     assert 'aria-label="FlawHawk"' in rep.text
-    assert "fh_rep_bg" in rep.text
+    assert "data:image/png;base64," in rep.text
 

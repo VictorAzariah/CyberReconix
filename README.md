@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/branding/flawhawk-banner.png" alt="FlawHawk — Automated Vulnerability Assessment" width="100%" />
+  <img src="docs/branding/flawhawk-hero.gif" alt="FlawHawk — Automated Vulnerability Assessment" width="100%" />
 
   <br/><br/>
 
@@ -16,7 +16,7 @@
 </div>
 
 <p>
-  <img src="docs/branding/flawhawk-logo.svg" alt="FlawHawk Emblem" width="84" align="left" hspace="14" />
+  <img src="docs/branding/flawhawk-logo.png" alt="FlawHawk Emblem" width="88" align="left" hspace="14" />
   <strong>FlawHawk</strong> (<code>v2.2.0</code>) unifies <strong>45 offensive &amp; cloud security tools</strong>, <strong>76 bundled wordlists</strong>, non-destructive protocol probing across <strong>30+ network services</strong>, intelligent web/API/CSPM scanning (including <strong>Prowler v5</strong>), and evidence-backed VAPT reporting (HTML/DOCX/PDF + optional <strong>SMTP Email</strong> &amp; <code>gcloud</code> sync) inside a single scope-locked, pitch-black security operations workspace. It operates deterministically without external cloud dependencies and includes built-in local AI inference via <strong>Ollama (<code>qwen3.5:2b</code>)</strong>.
 </p>
 <br clear="left"/>
@@ -121,6 +121,16 @@ flawhawk --update-tools
 ```
 
 ---
+
+## Brand Identity (GitHub Animated Banners &amp; Monochrome Variants)
+
+<p align="center">
+  <img src="docs/branding/flawhawk-hero-bw.gif" alt="FlawHawk Monochrome Animated Banner" width="100%" />
+</p>
+
+| Color Shield Emblem (Web UI + GitHub) | Monochrome Shield Emblem (B&amp;W) | Alternate Minimalist Perched Hawk (B&amp;W) |
+| :---: | :---: | :---: |
+| <img src="docs/branding/flawhawk-logo.png" alt="FlawHawk Color Emblem" width="120" /> | <img src="docs/branding/flawhawk-logo-bw.png" alt="FlawHawk Monochrome Shield Emblem" width="120" /> | <img src="docs/branding/flawhawk-logo-minimal-bw.png" alt="FlawHawk Minimal B&W Emblem" width="120" /> |
 
 ## Documentation
 
