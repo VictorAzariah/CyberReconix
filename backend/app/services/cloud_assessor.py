@@ -172,3 +172,93 @@ class CloudAssessor:
             "exit_code": res.exit_code,
             "records": records,
         }
+
+    async def run_prowler_assessment(
+        self,
+        ctx: Optional[TaskContext],
+        provider: str = "iac",
+        *,
+        target_path: str = "",
+        services: Optional[List[str]] = None,
+        compliance: str = "",
+        aws_profile: str = "",
+        gcp_project_id: str = "",
+        approve_live_cloud: bool = False,
+        custom_prowler_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Execute Prowler v5 CSPM/IaC assessment locally or via Docker worker-cloud queue."""
+        from app.adapters.prowler_adapter import ProwlerAdapter, ProwlerFindingRecord
+        from app.config import REDIS_URL
+
+        prov = (provider or "iac").strip().lower()
+        if prov != "iac" and not approve_live_cloud:
+            return {
+                "installed": False,
+                "provider": prov,
+                "blocked": True,
+                "error": f"Live Prowler '{prov}' cloud audit requires explicit authorization (`approve_live_cloud_prowler=true`).",
+                "records": [],
+            }
+
+        adapter = ProwlerAdapter(custom_prowler_path)
+        if not adapter.is_available():
+            if REDIS_URL and ctx is not None:
+                try:
+                    from app.core.celery_app import celery_cloud_prowler
+
+                    ctx.log(f"Dispatching Prowler ({prov}) audit to worker-cloud queue.")
+                    remote = await asyncio.to_thread(
+                        lambda: celery_cloud_prowler.apply_async(
+                            args=(prov,),
+                            kwargs={
+                                "target_path": target_path or "/app/docker",
+                                "services": services,
+                                "compliance": compliance,
+                                "aws_profile": aws_profile,
+                                "gcp_project_id": gcp_project_id,
+                            },
+                            queue="cloud",
+                        ).get(timeout=450)
+                    )
+                    recs = [ProwlerFindingRecord(**r) for r in (remote.get("records") or [])]
+                    return {
+                        "installed": bool(remote.get("installed")),
+                        "provider": prov,
+                        "exit_code": int(remote.get("exit_code", 0 if remote.get("installed") else 1)),
+                        "tool_version": str(remote.get("tool_version", "")),
+                        "command_str": str(remote.get("command_str", "")),
+                        "records": recs,
+                        "error": remote.get("error") or remote.get("stderr") or "",
+                    }
+                except Exception as exc:
+                    return {
+                        "installed": False,
+                        "provider": prov,
+                        "error": f"Remote worker-cloud Prowler dispatch failed: {exc}",
+                        "records": [],
+                    }
+            return {
+                "installed": False,
+                "provider": prov,
+                "error": "Prowler is not installed locally. Use Docker worker-cloud or install inside isolated virtualenv: python3 -m venv .venv_prowler && .venv_prowler/bin/pip install prowler==5.55.0",
+                "records": [],
+            }
+
+        res, records = await adapter.scan(
+            ctx,
+            prov,
+            target_path=target_path,
+            services=services,
+            compliance=compliance,
+            aws_profile=aws_profile,
+            gcp_project_id=gcp_project_id,
+        )
+        return {
+            "installed": True,
+            "provider": prov,
+            "exit_code": res.exit_code,
+            "tool_version": res.tool_version,
+            "command_str": res.command_str,
+            "records": records,
+            "error": (res.stderr or "")[-400:] if res.exit_code not in (0, 3) else "",
+        }

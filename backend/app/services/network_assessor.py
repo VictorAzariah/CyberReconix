@@ -17,7 +17,10 @@ import dns.query
 
 from app.adapters.additional_tools import (
     _find,
+    run_enum4linux_ng_safe,
     run_ldapsearch_rootdse,
+    run_netexec_smb_audit,
+    run_rpcclient_null_check,
     run_rpcinfo_probe,
     run_showmount_exports,
     run_smbclient_anon_shares,
@@ -139,10 +142,31 @@ class NetworkAssessor:
         sslscan_bin = _find(["sslscan"])
         testssl_bin = _find(["testssl.sh", "testssl"])
         smbclient_bin = _find(["smbclient"])
+        netexec_bin = _find(["nxc", "netexec"])
+        enum4linux_bin = _find(["enum4linux-ng"])
+        rpcclient_bin = _find(["rpcclient"])
         ldapsearch_bin = _find(["ldapsearch"])
         showmount_bin = _find(["showmount"])
         rpcinfo_bin = _find(["rpcinfo"])
         snmpwalk_bin = _find(["snmpwalk"])
+
+        from app.config import REDIS_URL
+
+        async def _dispatch_net_probe(tool_name: str, host: str, port: int = 0, **kw: Any) -> Optional[Dict[str, Any]]:
+            if not REDIS_URL or ctx is None:
+                return None
+            try:
+                from app.core.celery_app import celery_network_exec_probe
+
+                return await asyncio.to_thread(
+                    lambda: celery_network_exec_probe.apply_async(
+                        args=(tool_name, host, port),
+                        kwargs={"kwargs": kw},
+                        queue="network",
+                    ).get(timeout=90)
+                )
+            except Exception:
+                return None
 
         for target in targets:
             if ctx:
@@ -187,6 +211,10 @@ class NetworkAssessor:
                                 host_findings.extend(sa_f)
                             except Exception:
                                 pass
+                        elif REDIS_URL:
+                            rem = await _dispatch_net_probe("ssh_audit", target, p)
+                            if rem and rem.get("installed"):
+                                host_findings.extend(rem.get("findings") or [])
 
                 # 2. FTP
                 if "ftp" in active_checks and self._service_matches(p, svc, (21,), ("ftp",)):
@@ -259,6 +287,21 @@ class NetworkAssessor:
                                     })
                             except Exception:
                                 pass
+                        elif REDIS_URL:
+                            rem_ls = await _dispatch_net_probe("ldapsearch", target, p, use_tls=use_tls)
+                            if rem_ls and rem_ls.get("anonymous_rootdse") and rem_ls.get("naming_contexts"):
+                                host_findings.append({
+                                    "title": f"LDAP RootDSE NamingContexts Exposed (Port {p})",
+                                    "severity": "low",
+                                    "confidence": "high",
+                                    "cwe": "CWE-200",
+                                    "port": p,
+                                    "service": "ldaps" if use_tls else "ldap",
+                                    "evidence": f"worker-network ldapsearch contexts: {', '.join((rem_ls.get('naming_contexts') or [])[:5])}",
+                                    "description": "Unauthenticated ldapsearch enumerated directory namingContexts.",
+                                    "recommended_fix": "Restrict unauthenticated LDAP directory queries.",
+                                    "method": "ldapsearch -x -s base",
+                                })
 
                 # 4. SMB & smbclient anonymous shares
                 if "smb" in active_checks and self._service_matches(p, svc, (445, 139), ("smb", "microsoft-ds", "netbios")):
@@ -294,6 +337,90 @@ class NetworkAssessor:
                                         "description": "SMB service permitted unauthenticated null-session share listing.",
                                         "recommended_fix": "Disable anonymous SMB/IPC share enumeration and RestrictAnonymous.",
                                         "method": "smbclient -N -L",
+                                    })
+                            except Exception:
+                                pass
+                        elif REDIS_URL:
+                            rem_smb = await _dispatch_net_probe("smbclient", target, p)
+                            if rem_smb and rem_smb.get("anonymous_listed"):
+                                host_findings.append({
+                                    "title": f"SMB Anonymous Share Enumeration Permitted (Port {p})",
+                                    "severity": "medium",
+                                    "confidence": "high",
+                                    "cwe": "CWE-284",
+                                    "port": p,
+                                    "service": "smb",
+                                    "evidence": f"worker-network smbclient shares: {', '.join((rem_smb.get('shares') or [])[:10])}",
+                                    "description": "SMB service permitted unauthenticated null-session share listing.",
+                                    "recommended_fix": "Disable anonymous SMB/IPC share enumeration and RestrictAnonymous.",
+                                    "method": "smbclient -N -L",
+                                })
+                        if netexec_bin:
+                            try:
+                                nxc_out = await run_netexec_smb_audit(ctx, netexec_bin, target, p)
+                                if nxc_out.get("anonymous_shares"):
+                                    host_findings.append({
+                                        "title": f"NetExec Confirmed Anonymous SMB Shares (Port {p})",
+                                        "severity": "medium",
+                                        "confidence": "high",
+                                        "cwe": "CWE-284",
+                                        "port": p,
+                                        "service": "smb",
+                                        "evidence": f"nxc smb --shares (null session): {', '.join(nxc_out['shares'][:10])}",
+                                        "description": "NetExec enumerated SMB shares without valid credentials.",
+                                        "recommended_fix": "Restrict guest/null SMB sessions and enforce least-privilege share ACLs.",
+                                        "method": "nxc smb -u '' -p '' --shares",
+                                    })
+                            except Exception:
+                                pass
+                        if rpcclient_bin:
+                            try:
+                                rpcc = await run_rpcclient_null_check(ctx, rpcclient_bin, target)
+                                if rpcc.get("null_session_allowed"):
+                                    host_findings.append({
+                                        "title": f"RPC Null Session Permitted (srvinfo, Port {p})",
+                                        "severity": "medium",
+                                        "confidence": "high",
+                                        "cwe": "CWE-287",
+                                        "port": p,
+                                        "service": "smb/rpc",
+                                        "evidence": rpcc.get("srvinfo", ""),
+                                        "description": "Unauthenticated rpcclient null session retrieved server metadata.",
+                                        "recommended_fix": "Disable anonymous RPC/SAMR access via RestrictAnonymous.",
+                                        "method": "rpcclient -U '' -N -c srvinfo",
+                                    })
+                            except Exception:
+                                pass
+                        elif REDIS_URL:
+                            rem_rpc = await _dispatch_net_probe("rpcclient", target, p)
+                            if rem_rpc and rem_rpc.get("null_session_allowed"):
+                                host_findings.append({
+                                    "title": f"RPC Null Session Permitted (srvinfo, Port {p})",
+                                    "severity": "medium",
+                                    "confidence": "high",
+                                    "cwe": "CWE-287",
+                                    "port": p,
+                                    "service": "smb/rpc",
+                                    "evidence": str(rem_rpc.get("srvinfo", "")),
+                                    "description": "Unauthenticated rpcclient null session retrieved server metadata.",
+                                    "recommended_fix": "Disable anonymous RPC/SAMR access via RestrictAnonymous.",
+                                    "method": "rpcclient -U '' -N -c srvinfo",
+                                })
+                        if enum4linux_bin and risk_norm in ("medium", "high"):
+                            try:
+                                e4l = await run_enum4linux_ng_safe(ctx, enum4linux_bin, target)
+                                if e4l.get("shares"):
+                                    host_findings.append({
+                                        "title": f"Enum4linux-ng SMB Metadata Exposure (Port {p})",
+                                        "severity": "low",
+                                        "confidence": "medium",
+                                        "cwe": "CWE-200",
+                                        "port": p,
+                                        "service": "smb",
+                                        "evidence": f"Shares exposed: {', '.join(e4l['shares'][:10])}",
+                                        "description": "Unauthenticated enum4linux-ng enumerated SMB share names or OS details.",
+                                        "recommended_fix": "Harden Samba/Windows SMB anonymous enumeration policies.",
+                                        "method": "enum4linux-ng -S -O",
                                     })
                             except Exception:
                                 pass
@@ -604,35 +731,49 @@ class NetworkAssessor:
                             checks_run.append(f"testssl:{p}")
                         except Exception:
                             pass
+                    elif REDIS_URL:
+                        rem_ssl = await _dispatch_net_probe("sslscan", target, p)
+                        if rem_ssl and rem_ssl.get("installed"):
+                            host_findings.extend(rem_ssl.get("findings") or [])
+                            checks_run.append(f"sslscan:{p}")
 
             # 11. NFS / RPC enumeration (showmount / rpcinfo / Nmap NSE)
-            if "rpc" in active_checks and rpcinfo_bin and any(p in port_list for p in (111, 135, 2049)):
-                try:
-                    ri = await run_rpcinfo_probe(ctx, rpcinfo_bin, target)
-                    if ri.get("services"):
+            if "rpc" in active_checks and any(p in port_list for p in (111, 135, 2049)):
+                if rpcinfo_bin:
+                    try:
+                        ri = await run_rpcinfo_probe(ctx, rpcinfo_bin, target)
+                        if ri.get("services"):
+                            checks_run.append("rpcinfo:111")
+                    except Exception:
+                        pass
+                elif REDIS_URL:
+                    rem_ri = await _dispatch_net_probe("rpcinfo", target, 111)
+                    if rem_ri and rem_ri.get("services"):
                         checks_run.append("rpcinfo:111")
-                except Exception:
-                    pass
 
-            if "nfs" in active_checks and showmount_bin and any(p in port_list for p in (111, 2049)):
-                try:
-                    sm_ex = await run_showmount_exports(ctx, showmount_bin, target)
-                    if sm_ex.get("exports"):
-                        checks_run.append("showmount:2049")
-                        host_findings.append({
-                            "title": "NFS Exports Exposed (showmount -e)",
-                            "severity": "medium",
-                            "confidence": "high",
-                            "cwe": "CWE-284",
-                            "port": 2049,
-                            "service": "nfs",
-                            "evidence": "\n".join(sm_ex["exports"][:10]),
-                            "description": "NFS mountd advertised exported filesystem shares.",
-                            "recommended_fix": "Restrict /etc/exports to trusted IP ranges with root_squash.",
-                            "method": "showmount -e",
-                        })
-                except Exception:
-                    pass
+            if "nfs" in active_checks and any(p in port_list for p in (111, 2049)):
+                sm_ex = None
+                if showmount_bin:
+                    try:
+                        sm_ex = await run_showmount_exports(ctx, showmount_bin, target)
+                    except Exception:
+                        pass
+                elif REDIS_URL:
+                    sm_ex = await _dispatch_net_probe("showmount", target, 2049)
+                if sm_ex and sm_ex.get("exports"):
+                    checks_run.append("showmount:2049")
+                    host_findings.append({
+                        "title": "NFS Exports Exposed (showmount -e)",
+                        "severity": "medium",
+                        "confidence": "high",
+                        "cwe": "CWE-284",
+                        "port": 2049,
+                        "service": "nfs",
+                        "evidence": "\n".join(sm_ex["exports"][:10]),
+                        "description": "NFS mountd advertised exported filesystem shares.",
+                        "recommended_fix": "Restrict /etc/exports to trusted IP ranges with root_squash.",
+                        "method": "showmount -e",
+                    })
 
             # 12. Explicit SNMP (user-supplied community string ONLY)
             if "snmp" in active_checks and explicit_snmp_communities:

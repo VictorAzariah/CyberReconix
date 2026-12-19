@@ -149,3 +149,265 @@ def celery_cloud_trivy(project_id: str, target_type: str, target: str) -> Dict[s
             "fixed_version": r.fixed_version,
         })
     return {"project_id": project_id, "target": target, "installed": res.get("installed"), "error": res.get("error"), "records": recs}
+
+
+@celery_app.task(name="flawhawk.cloud.run_prowler_scan")
+def celery_cloud_prowler(
+    provider: str = "iac",
+    *,
+    target_path: str = "",
+    services: list[str] | None = None,
+    compliance: str = "",
+    aws_profile: str = "",
+    gcp_project_id: str = "",
+) -> Dict[str, Any]:
+    from app.adapters.prowler_adapter import ProwlerAdapter
+
+    adapter = ProwlerAdapter()
+    if not adapter.is_available():
+        return {"installed": False, "error": "Prowler is not installed in worker-cloud.", "records": [], "exit_code": 1}
+
+    res, records = asyncio.run(
+        adapter.scan(
+            None,
+            provider,
+            target_path=target_path,
+            services=services,
+            compliance=compliance,
+            aws_profile=aws_profile,
+            gcp_project_id=gcp_project_id,
+        )
+    )
+    return {
+        "installed": True,
+        "provider": provider,
+        "exit_code": res.exit_code,
+        "tool_version": res.tool_version,
+        "command_str": res.command_str,
+        "stderr": (res.stderr or "")[-600:],
+        "records": [
+            {
+                "finding_id": r.finding_id,
+                "title": r.title,
+                "severity": r.severity,
+                "status": r.status,
+                "provider": r.provider,
+                "service": r.service,
+                "region": r.region,
+                "resource_uid": r.resource_uid,
+                "description": r.description,
+                "remediation": r.remediation,
+                "risk_details": r.risk_details,
+                "compliance": r.compliance,
+            }
+            for r in records
+        ],
+    }
+
+
+@celery_app.task(name="flawhawk.web.exec_tool")
+def celery_web_exec_tool(tool_name: str, target: str, kwargs: dict[str, Any] | None = None) -> Dict[str, Any]:
+    """Execute approved web/API/recon CLI adapters inside Docker worker-web."""
+    kw = dict(kwargs or {})
+    if tool_name == "nuclei":
+        from app.adapters.nuclei_adapter import NucleiAdapter
+
+        ad = NucleiAdapter()
+        if not ad.is_available():
+            return {"installed": False, "findings": []}
+        res, nf = asyncio.run(
+            ad.scan_target(
+                None,
+                target,
+                rate_limit_rps=float(kw.get("rate_limit_rps", 1.0)),
+                risk_level=str(kw.get("risk_level", "low")),
+                extra_args=kw.get("extra_args"),
+            )
+        )
+        return {
+            "installed": True,
+            "exit_code": res.exit_code,
+            "tool_version": res.tool_version,
+            "command_str": res.command_str,
+            "stderr": (res.stderr or "")[-300:],
+            "findings": [f.__dict__ for f in nf],
+        }
+
+    if tool_name == "nuclei_cve":
+        from app.adapters.nuclei_adapter import NucleiAdapter
+
+        ad = NucleiAdapter()
+        if not ad.is_available():
+            return {"installed": False, "findings": []}
+        res, nf = asyncio.run(ad.scan_specific_cve(None, target, str(kw.get("cve_ids", ""))))
+        return {
+            "installed": True,
+            "exit_code": res.exit_code,
+            "tool_version": res.tool_version,
+            "command_str": res.command_str,
+            "findings": [f.__dict__ for f in nf],
+        }
+
+    if tool_name == "katana":
+        from app.adapters.katana_adapter import KatanaAdapter
+        from app.core.rate_limiter import HostRateGovernor
+
+        ad = KatanaAdapter()
+        if not ad.is_available():
+            return {"installed": False, "tool_used": "missing"}
+        out = asyncio.run(
+            ad.crawl(
+                None,
+                HostRateGovernor(global_rps=2.0),
+                target,
+                depth=int(kw.get("depth", 2)),
+                rate_limit_rps=float(kw.get("rate_limit_rps", 2.0)),
+            )
+        )
+        ex = out.pop("execution", None)
+        out["installed"] = True
+        if ex:
+            out["execution_meta"] = {"tool_version": ex.tool_version, "command_str": ex.command_str, "exit_code": ex.exit_code}
+        return out
+
+    if tool_name == "wapiti":
+        from app.adapters.wapiti_adapter import WapitiAdapter
+
+        ad = WapitiAdapter()
+        if not ad.is_available():
+            return {"installed": False, "findings": []}
+        res, wf = asyncio.run(ad.scan_target(None, target, approve_intrusive=False))
+        return {
+            "installed": True,
+            "exit_code": res.exit_code,
+            "tool_version": res.tool_version,
+            "command_str": res.command_str,
+            "stderr": (res.stderr or "")[-300:],
+            "findings": wf,
+        }
+
+    if tool_name == "whatweb":
+        from app.adapters.additional_tools import _find, run_whatweb_fingerprint
+
+        b = _find(["whatweb"])
+        if not b:
+            return {"installed": False, "tech": []}
+        res, tech = asyncio.run(run_whatweb_fingerprint(None, b, target))
+        return {"installed": True, "exit_code": res.exit_code, "tech": tech}
+
+    if tool_name == "subfinder":
+        from app.adapters.additional_tools import _find, run_subfinder_passive
+
+        b = _find(["subfinder"])
+        if not b:
+            return {"installed": False, "subdomains": []}
+        res, subs = asyncio.run(run_subfinder_passive(None, b, target))
+        return {"installed": True, "exit_code": res.exit_code, "tool_version": res.tool_version, "command_str": res.command_str, "subdomains": subs}
+
+    if tool_name == "dnsx":
+        from app.adapters.additional_tools import _find, run_dnsx_records
+
+        b = _find(["dnsx"])
+        if not b:
+            return {"installed": False, "records": []}
+        res, recs = asyncio.run(run_dnsx_records(None, b, target))
+        return {"installed": True, "exit_code": res.exit_code, "tool_version": res.tool_version, "command_str": res.command_str, "records": recs}
+
+    if tool_name == "arjun":
+        from app.adapters.additional_tools import _find, run_arjun_discovery
+
+        b = _find(["arjun"])
+        if not b:
+            return {"installed": False, "parameters": []}
+        out = asyncio.run(run_arjun_discovery(None, b, target, rate_limit_rps=float(kw.get("rate_limit_rps", 2.0))))
+        ex = out.get("execution")
+        return {
+            "installed": True,
+            "parameters": out.get("parameters") or [],
+            "command_str": ex.command_str if ex else "",
+            "exit_code": ex.exit_code if ex else 0,
+        }
+
+    if tool_name == "sqlmap":
+        from app.adapters.sqli_adapter import SQLiAssessmentAdapter
+
+        ad = SQLiAssessmentAdapter()
+        if not ad.sqlmap_bin:
+            return {"installed": False, "findings": []}
+        res = asyncio.run(ad.test_parameter(None, target, parameter=str(kw.get("parameter", "")), preferred_engine="sqlmap"))
+        return {"installed": True, **res}
+
+    raise ValueError(f"Unsupported worker-web tool: {tool_name}")
+
+
+@celery_app.task(name="flawhawk.network.exec_probe")
+def celery_network_exec_probe(tool_name: str, host: str, port: int = 0, kwargs: dict[str, Any] | None = None) -> Dict[str, Any]:
+    """Execute non-destructive network CLI probes inside Docker worker-network."""
+    from app.adapters.additional_tools import (
+        _find,
+        run_ldapsearch_rootdse,
+        run_rpcclient_null_check,
+        run_rpcinfo_probe,
+        run_showmount_exports,
+        run_smbclient_anon_shares,
+        run_snmpwalk_explicit,
+        run_ssh_audit,
+        run_sslscan_audit,
+    )
+
+    kw = dict(kwargs or {})
+    if tool_name == "ssh_audit":
+        b = _find(["ssh-audit"])
+        if not b:
+            return {"installed": False, "findings": []}
+        _, fnds = asyncio.run(run_ssh_audit(None, b, host, int(port or 22)))
+        return {"installed": True, "findings": fnds}
+    if tool_name == "sslscan":
+        b = _find(["sslscan"])
+        if not b:
+            return {"installed": False, "findings": []}
+        _, fnds = asyncio.run(run_sslscan_audit(None, b, host, int(port or 443)))
+        return {"installed": True, "findings": fnds}
+    if tool_name == "smbclient":
+        b = _find(["smbclient"])
+        if not b:
+            return {"installed": False, "shares": [], "anonymous_listed": False}
+        out = asyncio.run(run_smbclient_anon_shares(None, b, host, int(port or 445)))
+        out.pop("execution", None)
+        return {"installed": True, **out}
+    if tool_name == "rpcclient":
+        b = _find(["rpcclient"])
+        if not b:
+            return {"installed": False, "null_session_allowed": False}
+        out = asyncio.run(run_rpcclient_null_check(None, b, host))
+        out.pop("execution", None)
+        return {"installed": True, **out}
+    if tool_name == "ldapsearch":
+        b = _find(["ldapsearch"])
+        if not b:
+            return {"installed": False, "anonymous_rootdse": False, "naming_contexts": []}
+        out = asyncio.run(run_ldapsearch_rootdse(None, b, host, int(port or 389), use_tls=bool(kw.get("use_tls"))))
+        out.pop("execution", None)
+        return {"installed": True, **out}
+    if tool_name == "showmount":
+        b = _find(["showmount"])
+        if not b:
+            return {"installed": False, "exports": []}
+        out = asyncio.run(run_showmount_exports(None, b, host))
+        out.pop("execution", None)
+        return {"installed": True, **out}
+    if tool_name == "rpcinfo":
+        b = _find(["rpcinfo"])
+        if not b:
+            return {"installed": False, "services": []}
+        out = asyncio.run(run_rpcinfo_probe(None, b, host))
+        out.pop("execution", None)
+        return {"installed": True, **out}
+    if tool_name == "snmpwalk":
+        b = _find(["snmpwalk"])
+        if not b:
+            return {"installed": False, "responded": False}
+        out = asyncio.run(run_snmpwalk_explicit(None, b, host, int(port or 161), str(kw.get("community", ""))))
+        out.pop("execution", None)
+        return {"installed": True, **out}
+    raise ValueError(f"Unsupported worker-network probe: {tool_name}")

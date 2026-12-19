@@ -16,6 +16,7 @@ Dedicated API Security Assessment Module (`api_assessor.py`) for FlawHawk 2.0:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
@@ -448,6 +449,37 @@ class ApiAssessor:
                     Path(tmp_pm).unlink(missing_ok=True)
             except Exception as exc:
                 api_tools_meta["pynt_error"] = str(exc)
+
+        # Optional Arjun HTTP parameter discovery (local or Docker worker-web queue)
+        from app.adapters.additional_tools import _find as _find_bin, run_arjun_discovery
+        from app.config import REDIS_URL as _REDIS_URL
+        arjun_bin = _find_bin(["arjun"])
+        api_tools_meta["arjun_installed"] = bool(arjun_bin)
+        if arjun_bin:
+            try:
+                arj_out = await run_arjun_discovery(ctx, arjun_bin, base_url, rate_limit_rps=rate_limit_rps, timeout_sec=45.0)
+                for p_name in arj_out.get("parameters") or []:
+                    all_params.add(p_name)
+                api_tools_meta["arjun_params"] = arj_out.get("parameters") or []
+            except Exception as exc:
+                api_tools_meta["arjun_error"] = str(exc)
+        elif _REDIS_URL and ctx is not None:
+            try:
+                from app.core.celery_app import celery_web_exec_tool
+                rem_arj = await asyncio.to_thread(
+                    lambda: celery_web_exec_tool.apply_async(
+                        args=("arjun", base_url),
+                        kwargs={"kwargs": {"rate_limit_rps": rate_limit_rps}},
+                        queue="web",
+                    ).get(timeout=75)
+                )
+                if rem_arj.get("installed"):
+                    api_tools_meta["arjun_installed"] = True
+                    api_tools_meta["arjun_params"] = rem_arj.get("parameters") or []
+                    for p_name in rem_arj.get("parameters") or []:
+                        all_params.add(p_name)
+            except Exception as exc:
+                api_tools_meta["arjun_error"] = str(exc)
 
         interesting_params = classify_interesting_parameters(list(all_params))
         return {

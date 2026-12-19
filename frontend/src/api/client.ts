@@ -7,6 +7,7 @@ import type {
   DiscoveredPortRecord,
   DockerStatus,
   EvidenceData,
+  EmailConfigPublic,
   Finding,
   GCloudConfig,
   GCloudStatus,
@@ -302,5 +303,17 @@ export const api = {
   fetchGCloudObject: (gsUri: string) =>
     request<{ downloaded: boolean; source_uri: string; local_path: string; filename: string }>(`/api/integrations/gcloud/fetch?gs_uri=${encodeURIComponent(gsUri)}`, {
       method: 'POST',
+    }),
+
+  getEmailStatus: () => request<EmailConfigPublic>('/api/integrations/email/status'),
+  updateEmailConfig: (body: Record<string, unknown>) =>
+    request<EmailConfigPublic>('/api/integrations/email/config', { method: 'PUT', body: JSON.stringify(body) }),
+  clearEmailPassword: () => request<EmailConfigPublic>('/api/integrations/email/password', { method: 'DELETE' }),
+  testEmailConnection: () =>
+    request<{ ok: boolean; response?: string; error?: string }>('/api/integrations/email/test', { method: 'POST' }),
+  sendEmailReport: (body: { project_id: string; recipients?: string; format: 'html' | 'docx' | 'pdf' | 'json'; run_id?: string; module?: string; subject?: string; note?: string }) =>
+    request<{ sent: boolean; recipients: string[]; filename: string; bytes: number; sent_at: string }>('/api/integrations/email/send', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 }

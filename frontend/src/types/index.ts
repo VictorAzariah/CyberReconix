@@ -516,3 +516,19 @@ export interface GCloudStatus {
   config: GCloudConfig
   install_hint: string | null
 }
+
+export interface EmailConfigPublic {
+  enabled: boolean
+  smtp_host: string
+  smtp_port: number
+  security_mode: 'starttls' | 'ssl' | 'none'
+  smtp_username: string
+  password_configured: boolean
+  masked_password: string | null
+  from_address: string
+  default_recipient: string
+  auto_send_on_scan_complete: boolean
+  default_format: 'html' | 'docx' | 'pdf' | 'json'
+  last_sent_at: string
+  last_status: string
+}

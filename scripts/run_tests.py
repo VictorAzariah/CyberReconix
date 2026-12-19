@@ -40,6 +40,7 @@ SUITES: Dict[str, Tuple[str, List[str]]] = {
             "backend/tests/test_advanced_tools_and_burp.py",
             "backend/tests/test_v2_features.py",
             "backend/tests/test_v2_1_flawhawk.py",
+            "backend/tests/test_v2_2_prowler_email_tools.py",
         ],
     ),
     "integration": (

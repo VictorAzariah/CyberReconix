@@ -31,6 +31,7 @@ from app.adapters.path_discovery import find_feroxbuster, find_gobuster, find_pa
 from app.adapters.sqli_adapter import find_ghauri, find_sqlmap
 from app.adapters.tool_registry import TOOL_BY_NAME, TOOL_REGISTRY
 from app.adapters.trivy_adapter import find_trivy
+from app.adapters.prowler_adapter import find_prowler
 from app.adapters.web_tools import find_httpx_bin, find_wpscan_bin, find_zap_bin
 from app.config import (
     LOGS_DIR,
@@ -129,6 +130,8 @@ class ToolManager:
             return find_endpoint_galaxy(custom)
         if name == "trivy":
             return find_trivy(custom)
+        if name == "prowler":
+            return find_prowler(custom)
         if name == "httpx":
             return find_httpx_bin(custom)
         if name == "zap":

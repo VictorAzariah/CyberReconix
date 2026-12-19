@@ -19,6 +19,7 @@ from app.services.docker_service import DockerService
 from app.services.enterprise_intel import AssetRepository
 from app.services.findings_service import FindingsService
 from app.services.gcloud_service import GCloudSyncService
+from app.services.email_service import EmailReportService
 from app.services.scan_orchestrator import ScanOrchestrator
 from app.services.updater import UpdaterService
 
@@ -53,6 +54,7 @@ class AppContainer:
         self.findings_service = FindingsService(self.db)
         self.asset_repo = AssetRepository(self.db, self.scope_engine)
         self.burp = BurpService(self.db, self.vault, self.scope_engine, self.findings_service)
+        self.email = EmailReportService(self.db, self.vault)
         self.orchestrator = ScanOrchestrator(
             self.db,
             self.scope_engine,
@@ -61,10 +63,12 @@ class AppContainer:
             self.findings_service,
             self.asset_repo,
             self.burp,
+            email_service=self.email,
         )
         self.tool_manager = ToolManager(self.db)
         self.tool_help = ToolHelpService(self.db, self.tool_manager)
         self.reports = ReportGenerator(self.db, self.scope_engine, self.vault)
+        self.email.reports = self.reports
         self.ai = AIService(self.db, self.vault)
         self.updater = UpdaterService(self.db)
         self.docker = DockerService()

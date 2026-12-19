@@ -335,6 +335,15 @@ class CloudScanRequest(BaseModel):
     scoped_storage_urls: List[str] = Field(default_factory=list)
     local_trivy_targets: List[str] = Field(default_factory=list)
     trivy_target_type: Literal["fs", "image", "config"] = "fs"
+    run_prowler: bool = False
+    prowler_provider: Literal["iac", "aws", "azure", "gcp", "kubernetes"] = "iac"
+    prowler_target: str = ""
+    prowler_services: List[str] = Field(default_factory=list)
+    prowler_compliance: str = ""
+    prowler_aws_profile: str = ""
+    prowler_gcp_project: str = ""
+    approve_live_cloud_prowler: bool = False
+    notify_email: str = ""
     risk_level: RiskLevel = "low"
     approve_high_risk_intrusive: bool = False
 
@@ -384,7 +393,7 @@ class ScanProfileCreate(BaseModel):
 
 class CustomCommandPreviewRequest(BaseModel):
     tool: Literal[
-        "nmap", "nuclei", "pathplunderer", "endpointgalaxy", "trivy",
+        "nmap", "nuclei", "pathplunderer", "endpointgalaxy", "trivy", "prowler",
         "gobuster", "feroxbuster", "httpx", "zap", "katana", "wapiti",
         "offat", "ssh_audit", "sslscan", "subfinder", "dnsx", "whatweb",
         "sqlmap", "ghauri", "kiterunner", "arjun", "schemathesis", "pynt",
@@ -392,7 +401,7 @@ class CustomCommandPreviewRequest(BaseModel):
     ]
     project_id: Optional[str] = None
     target: str
-    preset: Literal["light", "normal", "aggressive", "wayback", "cve_lookup", "full_ports", "custom"] = "normal"
+    preset: Literal["light", "normal", "aggressive", "wayback", "cve_lookup", "full_ports", "iac", "custom"] = "normal"
     custom_args: str = ""
     options: Dict[str, Any] = Field(default_factory=dict)
 
@@ -447,3 +456,26 @@ class GlobalSettingsUpdate(BaseModel):
     tool_paths: Dict[str, str] = Field(default_factory=dict)
     report_organization: str = "FlawHawk Security Team"
     github_repo: str = "VictorAzariah/FlawHawk"
+
+
+class EmailConfigUpdate(BaseModel):
+    enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    security_mode: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: Optional[str] = None
+    from_address: str = ""
+    default_recipient: str = ""
+    auto_send_on_scan_complete: bool = False
+    default_format: Literal["html", "docx", "pdf", "json"] = "html"
+
+
+class EmailSendRequest(BaseModel):
+    project_id: str
+    recipients: str = ""
+    format: Literal["html", "docx", "pdf", "json"] = "html"
+    run_id: Optional[str] = None
+    module: Optional[str] = None
+    subject: str = ""
+    note: str = ""

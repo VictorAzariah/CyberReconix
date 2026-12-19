@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { CloudDownload, CloudUpload, Download, FileText, RefreshCw } from 'lucide-react'
+import { CloudDownload, CloudUpload, Download, FileText, Mail, RefreshCw, Send } from 'lucide-react'
 import { api } from '../api/client'
-import type { GCloudStatus, Project } from '../types'
+import type { EmailConfigPublic, GCloudStatus, Project } from '../types'
 
 export function ReportsPage({
   selectedProjectId,
@@ -22,6 +22,14 @@ export function ReportsPage({
   const [gcsObjects, setGcsObjects] = useState<string[]>([])
   const [gcsMsg, setGcsMsg] = useState('')
   const [gcsErr, setGcsErr] = useState('')
+  const [emailCfg, setEmailCfg] = useState<EmailConfigPublic | null>(null)
+  const [emailTo, setEmailTo] = useState('')
+  const [emailSubject, setEmailSubject] = useState('')
+  const [emailNote, setEmailNote] = useState('')
+  const [emailFmt, setEmailFmt] = useState<'html' | 'docx' | 'pdf' | 'json'>('html')
+  const [emailMsg, setEmailMsg] = useState('')
+  const [emailErr, setEmailErr] = useState('')
+  const [sendingEmail, setSendingEmail] = useState(false)
 
   const loadGCloud = async () => {
     try {
@@ -36,8 +44,20 @@ export function ReportsPage({
     }
   }
 
+  const loadEmail = async () => {
+    try {
+      const e = await api.getEmailStatus()
+      setEmailCfg(e)
+      if (!emailTo && e.default_recipient) setEmailTo(e.default_recipient)
+      if (e.default_format) setEmailFmt(e.default_format)
+    } catch {
+      // ignore
+    }
+  }
+
   useEffect(() => {
     loadGCloud()
+    loadEmail()
     api.listProjects().then((list) => {
       setProjects(list)
       if (!selectedProjectId && list[0]) onSelectProject(list[0].id)
@@ -302,6 +322,98 @@ export function ReportsPage({
             ))}
           </div>
         )}
+      </div>
+
+      {/* Optional Email Scan Report Delivery (SMTP) */}
+      <div className="bg-[#0A0A0A] border border-zinc-800/90 rounded-lg p-5 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+              <Mail className="w-4 h-4 text-emerald-400" /> Send Scan Results Report via Email (Optional)
+            </h2>
+            <p className="text-zinc-400">
+              Opt-in delivery of redacted HTML/DOCX/PDF/JSON reports to the email address(es) you provide. Configure SMTP credentials in <strong>Settings</strong>.
+            </p>
+          </div>
+          <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${emailCfg?.enabled ? 'border-emerald-600/60 bg-emerald-950/50 text-emerald-300' : 'border-zinc-700 bg-[#101010] text-zinc-400'}`}>
+            {emailCfg?.enabled ? `Enabled (${emailCfg.smtp_host || 'no host'})` : 'Disabled (Optional)'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="md:col-span-2">
+            <label className="block text-zinc-400 mb-1">Recipient Email Address(es) (comma-separated, max 10)</label>
+            <input
+              type="text"
+              value={emailTo}
+              onChange={(e) => setEmailTo(e.target.value)}
+              placeholder="security-team@example.com"
+              className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+            />
+          </div>
+          <div>
+            <label className="block text-zinc-400 mb-1">Report Format</label>
+            <select
+              value={emailFmt}
+              onChange={(e) => setEmailFmt(e.target.value as 'html' | 'docx' | 'pdf' | 'json')}
+              className="w-full p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100 uppercase"
+            >
+              <option value="html">HTML</option>
+              <option value="docx">DOCX</option>
+              <option value="pdf">PDF</option>
+              <option value="json">JSON</option>
+            </select>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <input
+            value={emailSubject}
+            onChange={(e) => setEmailSubject(e.target.value)}
+            placeholder="Custom subject (optional)"
+            className="p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100"
+          />
+          <input
+            value={emailNote}
+            onChange={(e) => setEmailNote(e.target.value)}
+            placeholder="Optional message note included in body"
+            className="p-2 rounded bg-[#050505] border border-zinc-800 text-zinc-100"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={!selectedProjectId || sendingEmail || !emailTo.trim()}
+            onClick={async () => {
+              setEmailErr('')
+              setEmailMsg('')
+              setSendingEmail(true)
+              try {
+                const res = await api.sendEmailReport({
+                  project_id: selectedProjectId,
+                  recipients: emailTo.trim(),
+                  format: emailFmt,
+                  run_id: runId || undefined,
+                  module: moduleFilter !== 'combined' ? moduleFilter : undefined,
+                  subject: emailSubject.trim(),
+                  note: emailNote.trim(),
+                })
+                setEmailMsg(`Sent ${res.filename} (${res.bytes} bytes) to ${res.recipients.join(', ')}`)
+              } catch (e) {
+                setEmailErr((e as Error).message)
+              } finally {
+                setSendingEmail(false)
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 font-semibold text-white"
+          >
+            <Send className="w-3.5 h-3.5" /> {sendingEmail ? 'Sending...' : 'Send Report to Email'}
+          </button>
+          {emailCfg?.last_sent_at && (
+            <span className="text-[11px] text-zinc-400">Last sent: {emailCfg.last_status || emailCfg.last_sent_at}</span>
+          )}
+        </div>
+        {emailErr && <div className="p-2 rounded bg-red-950/50 border border-red-800 text-red-200">{emailErr}</div>}
+        {emailMsg && <div className="p-2 rounded bg-emerald-950/40 border border-emerald-800 text-emerald-200">{emailMsg}</div>}
       </div>
     </div>
   )

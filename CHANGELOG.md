@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.2.0 (2026-12-19)
+
+### Prowler CSPM Integration, Distributed Worker Audit & Optional Email Reports
+- **Prowler v5 Cloud Security Posture & IaC Integration (Tool #45)**: Added `prowler_adapter.py` (OCSF `json-ocsf` + legacy JSON parsing, strict token sanitization, isolated `/opt/prowler-venv` inside `worker-cloud` so zero dependency conflicts occur), `celery_cloud_prowler`, `CloudAssessor.run_prowler_assessment`, `prowler` presets (`light`, `normal`, `aggressive`, `iac`), `? Prowler` Help docs, and `CloudAssessmentPage.tsx` UI controls with explicit authorization gating for live `aws`/`azure`/`gcp`/`kubernetes` audits (`iac` scans local templates with zero cloud credentials).
+- **Optional SMTP Email Report Delivery (`email_service.py`)**: Added strictly opt-in (`enabled=False` by default) SMTP delivery backed by encrypted `SecretVault` password storage, masked API status, strict RFC-safe recipient validation with CRLF/header-injection rejection, STARTTLS/SSL default, 20 MB attachment limit, optional `auto_send_on_scan_complete`, `/api/integrations/email/{status,config,password,test,send}`, **ReportsPage.tsx** one-click send, and **SettingsPage.tsx** SMTP panel.
+- **Full 45-Tool Wiring Audit & Docker Worker Dispatch Fixes**:
+  - Added distributed Celery execution (`flawhawk.web.exec_tool` and `flawhawk.network.exec_probe`) so Docker Compose UI scans execute `nuclei`, `nuclei_cve`, `katana`, `whatweb`, `subfinder`, `dnsx`, `arjun`, `ssh_audit`, `sslscan`, `smbclient`, `rpcclient`, `ldapsearch`, `showmount`, and `rpcinfo` on their dedicated worker containers instead of failing locally inside `flawhawk-backend`.
+  - Installed `sqlmap`, `whatweb`, and `testssl.sh` natively inside `docker/Dockerfile.worker-web` and updated `tool_registry.py` Docker metadata.
+  - Added read-only adapters for `netexec` (`nxc smb -u '' -p '' --shares`), `enum4linux-ng` (`-S -O`), `rpcclient` (`srvinfo`), `arjun`, `zap` baseline, and scoped `cloud_enum` / `lazys3` policy guard, and wired `netexec`, `enum4linux-ng`, `rpcclient` in `NetworkAssessor`, `subfinder`, `amass`, `dnsx` in Red Team Stage 2, and `arjun` in `ApiAssessor`.
+
 ## v2.1.1 (2026-12-18)
 
 ### Visual Branding, Web UI Logo Polish & Documentation Showcase

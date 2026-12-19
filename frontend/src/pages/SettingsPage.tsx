@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArchiveRestore, CalendarClock, Check, Cpu, Download, KeyRound, Play, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { ArchiveRestore, CalendarClock, Check, Cpu, Download, KeyRound, Mail, Play, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
-import type { AIConfigPublic, GlobalSettings, Project, ScheduledScan } from '../types'
+import type { AIConfigPublic, EmailConfigPublic, GlobalSettings, Project, ScheduledScan } from '../types'
 
 export function SettingsPage() {
   const [settings, setSettings] = useState<GlobalSettings | null>(null)
@@ -25,16 +25,20 @@ export function SettingsPage() {
     error: string | null
   } | null>(null)
   const [backups, setBackups] = useState<Array<{ filename: string; size_bytes: number }>>([])
+  const [emailCfg, setEmailCfg] = useState<EmailConfigPublic | null>(null)
+  const [smtpPasswordInput, setSmtpPasswordInput] = useState('')
+  const [emailTestOut, setEmailTestOut] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
 
   const loadAll = async () => {
-    const [s, a, b, ps, sch] = await Promise.all([
+    const [s, a, b, ps, sch, em] = await Promise.all([
       api.getSettings(),
       api.getAIConfig(),
       api.listBackups(),
       api.listProjects().catch(() => []),
       api.listSchedules().catch(() => []),
+      api.getEmailStatus().catch(() => null),
     ])
     setSettings(s)
     setAiCfg(a)
@@ -42,6 +46,7 @@ export function SettingsPage() {
     setProjects(ps)
     if (ps[0] && !schedProjectId) setSchedProjectId(ps[0].id)
     setSchedules(sch)
+    setEmailCfg(em)
   }
 
   useEffect(() => {
@@ -353,6 +358,157 @@ export function SettingsPage() {
           </div>
         )}
       </div>
+
+      {/* Optional Email Report Delivery (SMTP) */}
+      {emailCfg && (
+        <div className="bg-[#0A0A0A] border border-zinc-800 rounded-lg p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                <Mail className="w-4 h-4 text-emerald-400" /> Optional Email Delivery (SMTP)
+              </h2>
+              <p className="text-zinc-400">
+                Disabled by default. SMTP password is encrypted inside SecretVault and never returned in logs or reports.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded bg-[#050505] border border-zinc-800 text-zinc-200">
+              <input
+                type="checkbox"
+                checked={emailCfg.enabled}
+                onChange={(e) => setEmailCfg({ ...emailCfg, enabled: e.target.checked })}
+              />
+              Enable Email Reports
+            </label>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <input
+              value={emailCfg.smtp_host}
+              onChange={(e) => setEmailCfg({ ...emailCfg, smtp_host: e.target.value })}
+              placeholder="SMTP host (e.g. smtp.gmail.com)"
+              className="md:col-span-2 p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+            />
+            <input
+              type="number"
+              value={emailCfg.smtp_port}
+              onChange={(e) => setEmailCfg({ ...emailCfg, smtp_port: Number(e.target.value) || 587 })}
+              placeholder="587"
+              className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+            />
+            <select
+              value={emailCfg.security_mode}
+              onChange={(e) => setEmailCfg({ ...emailCfg, security_mode: e.target.value as 'starttls' | 'ssl' | 'none' })}
+              className="p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100"
+            >
+              <option value="starttls">STARTTLS (Recommended)</option>
+              <option value="ssl">SSL / TLS (465)</option>
+              <option value="none">None (Loopback Testing Only)</option>
+            </select>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <input
+              value={emailCfg.smtp_username}
+              onChange={(e) => setEmailCfg({ ...emailCfg, smtp_username: e.target.value })}
+              placeholder="SMTP Username"
+              className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+            />
+            <input
+              type="password"
+              value={smtpPasswordInput}
+              onChange={(e) => setSmtpPasswordInput(e.target.value)}
+              placeholder={emailCfg.password_configured ? `Vaulted (${emailCfg.masked_password || '***'}) — enter to replace` : 'SMTP App Password (vaulted)'}
+              className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+            />
+            <input
+              value={emailCfg.from_address}
+              onChange={(e) => setEmailCfg({ ...emailCfg, from_address: e.target.value })}
+              placeholder="From address (e.g. alerts@example.com)"
+              className="p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+            />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <input
+              value={emailCfg.default_recipient}
+              onChange={(e) => setEmailCfg({ ...emailCfg, default_recipient: e.target.value })}
+              placeholder="Default Recipient Mail ID (optional)"
+              className="md:col-span-2 p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100"
+            />
+            <select
+              value={emailCfg.default_format}
+              onChange={(e) => setEmailCfg({ ...emailCfg, default_format: e.target.value as 'html' | 'docx' | 'pdf' | 'json' })}
+              className="p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100 uppercase"
+            >
+              <option value="html">Auto Format: HTML</option>
+              <option value="docx">Auto Format: DOCX</option>
+              <option value="pdf">Auto Format: PDF</option>
+              <option value="json">Auto Format: JSON</option>
+            </select>
+          </div>
+          <label className="flex items-center gap-2 text-zinc-300">
+            <input
+              type="checkbox"
+              checked={emailCfg.auto_send_on_scan_complete}
+              onChange={(e) => setEmailCfg({ ...emailCfg, auto_send_on_scan_complete: e.target.checked })}
+            />
+            Automatically email redacted report to default recipient when a scan finishes (optional)
+          </label>
+          <div className="flex flex-wrap gap-2 items-center">
+            <button
+              type="button"
+              onClick={async () => {
+                setErr('')
+                setEmailTestOut('')
+                try {
+                  const saved = await api.updateEmailConfig({
+                    enabled: emailCfg.enabled,
+                    smtp_host: emailCfg.smtp_host,
+                    smtp_port: emailCfg.smtp_port,
+                    security_mode: emailCfg.security_mode,
+                    smtp_username: emailCfg.smtp_username,
+                    smtp_password: smtpPasswordInput || undefined,
+                    from_address: emailCfg.from_address,
+                    default_recipient: emailCfg.default_recipient,
+                    auto_send_on_scan_complete: emailCfg.auto_send_on_scan_complete,
+                    default_format: emailCfg.default_format,
+                  })
+                  setEmailCfg(saved)
+                  setSmtpPasswordInput('')
+                  setMsg('Saved optional SMTP email configuration.')
+                } catch (e) {
+                  setErr((e as Error).message)
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+            >
+              <Save className="w-3.5 h-3.5" /> Save SMTP Settings
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setEmailTestOut('Testing...')
+                const res = await api.testEmailConnection()
+                setEmailTestOut(res.ok ? `SMTP OK: ${res.response}` : `SMTP Error: ${res.error}`)
+              }}
+              className="px-3 py-1.5 rounded bg-[#101010] border border-zinc-700 text-zinc-200 hover:border-cyan-500"
+            >
+              Test SMTP Connection
+            </button>
+            {emailCfg.password_configured && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const updated = await api.clearEmailPassword()
+                  setEmailCfg(updated)
+                  setMsg('Cleared vaulted SMTP password.')
+                }}
+                className="px-3 py-1.5 rounded bg-red-950/60 border border-red-800 text-red-200"
+              >
+                Clear Password
+              </button>
+            )}
+            {emailTestOut && <span className={emailTestOut.startsWith('SMTP OK') ? 'text-emerald-300' : 'text-amber-300'}>{emailTestOut}</span>}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

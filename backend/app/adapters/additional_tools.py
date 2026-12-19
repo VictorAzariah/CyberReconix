@@ -426,3 +426,168 @@ async def run_snmpwalk_explicit(ctx: Optional[TaskContext], bin_path: str, host:
     with tempfile.TemporaryDirectory(prefix="flawhawk_snmp_") as tmpdir:
         res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version=ver)
     return {"checked": True, "execution": res, "responded": res.exit_code == 0 and len(res.stdout.strip()) > 0}
+
+
+# --- EXTENDED NETWORK, PARAMETER, ZAP & SCOPED CLOUD WRAPPERS ---
+
+async def run_netexec_smb_audit(ctx: Optional[TaskContext], bin_path: str, host: str, port: int = 445) -> Dict[str, Any]:
+    """Read-only NetExec (`nxc`/`netexec`) null-session SMB signing & share enumeration check (zero brute force)."""
+    ver = (await probe_version(bin_path, ["--version"])) or "nxc"
+    args = [bin_path, "smb", host, "--port", str(port), "-u", "", "-p", "", "--shares"]
+    with tempfile.TemporaryDirectory(prefix="flawhawk_nxc_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=30.0, tool_version=ver)
+    shares: List[str] = []
+    for ln in res.stdout.splitlines():
+        if "READ" in ln or "WRITE" in ln or "IPC$" in ln or "ADMIN$" in ln:
+            parts = ln.split()
+            if len(parts) >= 2:
+                shares.append(parts[1] if parts[0].startswith("SMB") else parts[-2] if len(parts) >= 3 else ln.strip()[:60])
+    signing_false = "signing:False" in res.stdout or "signing: False" in res.stdout
+    return {
+        "execution": res,
+        "shares": sorted(set(shares)),
+        "signing_disabled": signing_false,
+        "anonymous_shares": len(shares) > 0,
+    }
+
+
+async def run_enum4linux_ng_safe(ctx: Optional[TaskContext], bin_path: str, host: str) -> Dict[str, Any]:
+    """Unauthenticated read-only enum4linux-ng SMB share/OS/domain metadata check."""
+    ver = (await probe_version(bin_path, ["-h"])) or "enum4linux-ng"
+    with tempfile.TemporaryDirectory(prefix="flawhawk_e4l_") as tmpdir:
+        out_base = Path(tmpdir) / "e4l"
+        args = [bin_path, "-S", "-O", "-oJ", str(out_base), host]
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=45.0, tool_version=ver)
+        out_json = out_base.with_suffix(".json")
+        shares: List[str] = []
+        os_info: Dict[str, Any] = {}
+        if out_json.is_file():
+            try:
+                data = json.loads(out_json.read_text(encoding="utf-8", errors="ignore"))
+                os_info = data.get("os info") or {}
+                raw_shares = data.get("shares") or {}
+                if isinstance(raw_shares, dict):
+                    shares = sorted(raw_shares.keys())
+            except Exception:
+                pass
+        return {"execution": res, "shares": shares, "os_info": os_info}
+
+
+async def run_rpcclient_null_check(ctx: Optional[TaskContext], bin_path: str, host: str) -> Dict[str, Any]:
+    """Non-destructive null-session RPC server-info check (`rpcclient -U '' -N -c srvinfo`)."""
+    args = [bin_path, "-U", "", "-N", "-c", "srvinfo", host]
+    with tempfile.TemporaryDirectory(prefix="flawhawk_rpc_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=15.0, tool_version="rpcclient")
+    out = res.stdout.strip()
+    allowed = res.exit_code == 0 and bool(out) and "ACCESS_DENIED" not in out.upper() and "LOGON_FAILURE" not in out.upper()
+    return {"execution": res, "null_session_allowed": allowed, "srvinfo": out[:400]}
+
+
+def parse_arjun_json(raw_json: str) -> List[str]:
+    if not raw_json.strip():
+        return []
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return []
+    params: List[str] = []
+    if isinstance(data, dict):
+        for val in data.values():
+            if isinstance(val, list):
+                params.extend(str(p).strip() for p in val if str(p).strip())
+            elif isinstance(val, dict) and isinstance(val.get("params"), list):
+                params.extend(str(p).strip() for p in val["params"] if str(p).strip())
+    return sorted(set(params))
+
+
+async def run_arjun_discovery(
+    ctx: Optional[TaskContext],
+    bin_path: str,
+    target_url: str,
+    *,
+    rate_limit_rps: float = 2.0,
+    timeout_sec: float = 60.0,
+) -> Dict[str, Any]:
+    """Rate-limited hidden HTTP/API query parameter discovery using Arjun."""
+    ver = (await probe_version(bin_path, ["-h"])) or "arjun"
+    with tempfile.TemporaryDirectory(prefix="flawhawk_arjun_") as tmpdir:
+        out_file = Path(tmpdir) / "arjun.json"
+        delay = round(max(0.2, 1.0 / max(rate_limit_rps, 0.5)), 2)
+        args = [bin_path, "-u", target_url, "-t", "2", "-d", str(delay), "-oJ", str(out_file), "--stable"]
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
+        raw = out_file.read_text(encoding="utf-8", errors="ignore") if out_file.is_file() else ""
+        return {"execution": res, "parameters": parse_arjun_json(raw)}
+
+
+def parse_zap_json(raw_json: str, target_url: str) -> List[Dict[str, Any]]:
+    if not raw_json.strip():
+        return []
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return []
+    findings: List[Dict[str, Any]] = []
+    risk_map = {"3": "high", "2": "medium", "1": "low", "0": "informational"}
+    for site in data.get("site") or []:
+        if not isinstance(site, dict):
+            continue
+        for alert in (site.get("alerts") or [])[:25]:
+            if not isinstance(alert, dict):
+                continue
+            code = str(alert.get("riskcode", "1"))
+            findings.append({
+                "title": str(alert.get("name") or alert.get("alert") or "OWASP ZAP Alert"),
+                "severity": risk_map.get(code, "low"),
+                "confidence": "medium",
+                "cwe": f"CWE-{alert['cweid']}" if str(alert.get("cweid", "")).isdigit() and int(alert["cweid"]) > 0 else "",
+                "affected_endpoint": target_url,
+                "evidence": str(alert.get("desc") or "")[:400],
+                "description": str(alert.get("desc") or ""),
+                "recommended_fix": str(alert.get("solution") or "Review OWASP ZAP remediation guidance."),
+                "detection_tool": "zap",
+            })
+    return findings
+
+
+async def run_zap_baseline_safe(ctx: Optional[TaskContext], bin_path: str, target_url: str) -> Dict[str, Any]:
+    """Optional passive/baseline OWASP ZAP assessment (never executes active destructive attacks)."""
+    with tempfile.TemporaryDirectory(prefix="flawhawk_zap_") as tmpdir:
+        out_json = Path(tmpdir) / "zap.json"
+        name_low = Path(bin_path).name.lower()
+        if "baseline" in name_low:
+            args = [bin_path, "-t", target_url, "-m", "3", "-I", "-J", str(out_json)]
+        else:
+            args = [bin_path, "-cmd", "-quickurl", target_url, "-quickout", str(out_json)]
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=180.0, tool_version="zap")
+        raw = out_json.read_text(encoding="utf-8", errors="ignore") if out_json.is_file() else ""
+        return {"execution": res, "findings": parse_zap_json(raw, target_url)}
+
+
+async def run_cloud_enum_scoped(
+    ctx: Optional[TaskContext],
+    bin_path: str,
+    keyword: str,
+    *,
+    authorized: bool = False,
+) -> Dict[str, Any]:
+    """Scoped passive cloud asset discovery via cloud_enum (always classified unverified until approved)."""
+    if not authorized:
+        return {"executed": False, "reason": "Explicit authorization required before keyword-based cloud_enum discovery.", "assets": []}
+    clean_kw = "".join(ch for ch in keyword.strip().lower() if ch.isalnum() or ch in ("-", "."))
+    if not clean_kw:
+        return {"executed": False, "reason": "Invalid cloud keyword.", "assets": []}
+    args = [bin_path, "-k", clean_kw, "-qs"]
+    with tempfile.TemporaryDirectory(prefix="flawhawk_cloudenum_") as tmpdir:
+        res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=120.0, tool_version="cloud_enum")
+    assets = sorted({ln.strip() for ln in res.stdout.splitlines() if ("http://" in ln or "https://" in ln) and " " not in ln.strip()})[:50]
+    return {"executed": True, "execution": res, "assets": assets}
+
+
+def describe_lazys3_policy() -> Dict[str, Any]:
+    """LazyS3 blind brute-forcing is intentionally replaced by scoped read-only HEAD metadata checks."""
+    return {
+        "blind_bucket_bruteforce_enabled": False,
+        "replacement": "FlawHawk CloudAssessor.check_scoped_storage_metadata",
+        "note": "Blind third-party S3 bucket brute-forcing is disabled by safety policy; supply explicit in-scope bucket URLs for read-only metadata auditing.",
+    }
+

@@ -29,7 +29,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt && \
+    python3 -m venv /opt/prowler-venv && \
+    /opt/prowler-venv/bin/pip install --no-cache-dir --upgrade pip && \
+    /opt/prowler-venv/bin/pip install --no-cache-dir prowler==5.55.0 && \
+    ln -sf /opt/prowler-venv/bin/prowler /usr/local/bin/prowler && \
+    prowler --version
 
 COPY backend /app/backend
 COPY flawhawk /app/flawhawk

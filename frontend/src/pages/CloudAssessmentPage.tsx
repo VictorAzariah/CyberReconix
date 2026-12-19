@@ -20,6 +20,14 @@ export function CloudAssessmentPage({
   const [cloudStorageUrls, setCloudStorageUrls] = useState('')
   const [trivyTargets, setTrivyTargets] = useState('')
   const [trivyType, setTrivyType] = useState<'fs' | 'image' | 'config'>('fs')
+  const [runProwler, setRunProwler] = useState(false)
+  const [prowlerProvider, setProwlerProvider] = useState<'iac' | 'aws' | 'azure' | 'gcp' | 'kubernetes'>('iac')
+  const [prowlerTarget, setProwlerTarget] = useState('/app/docker')
+  const [prowlerServices, setProwlerServices] = useState('')
+  const [prowlerCompliance, setProwlerCompliance] = useState('')
+  const [prowlerAwsProfile, setProwlerAwsProfile] = useState('')
+  const [prowlerGcpProject, setProwlerGcpProject] = useState('')
+  const [approveLiveProwler, setApproveLiveProwler] = useState(false)
   const [riskLevel, setRiskLevel] = useState<RiskLevel>('low')
   const [approveHighRisk, setApproveHighRisk] = useState(false)
   const [err, setErr] = useState('')
@@ -65,8 +73,10 @@ export function CloudAssessmentPage({
             <div className="flex flex-wrap gap-1.5">
               {[
                 { id: 'trivy', label: 'Trivy' },
+                { id: 'prowler', label: 'Prowler' },
                 { id: 'cloud_enum', label: 'CloudEnum' },
                 { id: 'lazys3', label: 'LazyS3' },
+                { id: 'gcloud', label: 'gcloud' },
                 { id: 'pathplunderer', label: 'PathPlunderer' },
               ].map((t) => (
                 <button
@@ -108,6 +118,75 @@ export function CloudAssessmentPage({
             <input value={trivyTargets} onChange={(e) => setTrivyTargets(e.target.value)} placeholder="/app or nginx:1.25-alpine" className="w-full p-2 rounded bg-[#050505] border border-zinc-800 font-mono text-zinc-100" />
           </div>
         </div>
+
+        {/* Prowler v5 CSPM & IaC Integration */}
+        <div className="p-4 rounded-lg bg-[#050505] border border-cyan-900/50 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 font-semibold text-zinc-100">
+              <input type="checkbox" checked={runProwler} onChange={(e) => setRunProwler(e.target.checked)} />
+              Enable Prowler v5 CSPM / IaC Security Posture Audit
+            </label>
+            <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-700/60 text-cyan-300">
+              Docker worker-cloud isolated /opt/prowler-venv
+            </span>
+          </div>
+          {runProwler && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-zinc-400 mb-1">Prowler Provider</label>
+                  <select
+                    value={prowlerProvider}
+                    onChange={(e) => setProwlerProvider(e.target.value as 'iac' | 'aws' | 'azure' | 'gcp' | 'kubernetes')}
+                    className="w-full p-2 rounded bg-[#101010] border border-zinc-800 text-zinc-100"
+                  >
+                    <option value="iac">IaC Local Repository (Zero Cloud Creds)</option>
+                    <option value="aws">AWS (Read-Only CSPM)</option>
+                    <option value="azure">Azure (Read-Only CSPM)</option>
+                    <option value="gcp">GCP (Read-Only CSPM)</option>
+                    <option value="kubernetes">Kubernetes (Cluster Posture)</option>
+                  </select>
+                </div>
+                {prowlerProvider === 'iac' ? (
+                  <div className="md:col-span-2">
+                    <label className="block text-zinc-400 mb-1">Local IaC Scan Path (Terraform, Dockerfile, K8s YAML)</label>
+                    <input value={prowlerTarget} onChange={(e) => setProwlerTarget(e.target.value)} placeholder="/app/docker" className="w-full p-2 rounded bg-[#101010] border border-zinc-800 font-mono text-zinc-100" />
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Services Filter (comma-separated, optional)</label>
+                      <input value={prowlerServices} onChange={(e) => setProwlerServices(e.target.value)} placeholder="s3,iam,ec2" className="w-full p-2 rounded bg-[#101010] border border-zinc-800 font-mono text-zinc-100" />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Compliance Framework (optional)</label>
+                      <input value={prowlerCompliance} onChange={(e) => setProwlerCompliance(e.target.value)} placeholder="cis_3.0_aws" className="w-full p-2 rounded bg-[#101010] border border-zinc-800 font-mono text-zinc-100" />
+                    </div>
+                  </>
+                )}
+              </div>
+              {prowlerProvider === 'aws' && (
+                <div>
+                  <label className="block text-zinc-400 mb-1">AWS CLI Profile (optional; credentials remain in host/container env)</label>
+                  <input value={prowlerAwsProfile} onChange={(e) => setProwlerAwsProfile(e.target.value)} placeholder="readonly-audit" className="w-full p-2 rounded bg-[#101010] border border-zinc-800 font-mono text-zinc-100" />
+                </div>
+              )}
+              {prowlerProvider === 'gcp' && (
+                <div>
+                  <label className="block text-zinc-400 mb-1">GCP Project ID (optional)</label>
+                  <input value={prowlerGcpProject} onChange={(e) => setProwlerGcpProject(e.target.value)} placeholder="my-authorized-gcp-project" className="w-full p-2 rounded bg-[#101010] border border-zinc-800 font-mono text-zinc-100" />
+                </div>
+              )}
+              {prowlerProvider !== 'iac' && (
+                <label className="flex items-center gap-2 text-amber-300 bg-amber-950/30 border border-amber-700/50 rounded p-2.5">
+                  <input type="checkbox" checked={approveLiveProwler} onChange={(e) => setApproveLiveProwler(e.target.checked)} />
+                  I confirm explicit written authorization to execute a read-only Prowler <strong>{prowlerProvider.toUpperCase()}</strong> posture audit using configured environment credentials.
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+
         <button
           onClick={async () => {
             setErr('')
@@ -118,6 +197,14 @@ export function CloudAssessmentPage({
                 scoped_storage_urls: cloudStorageUrls.split(/[\s,]+/).filter(Boolean),
                 local_trivy_targets: trivyTargets.split(',').map((s) => s.trim()).filter(Boolean),
                 trivy_target_type: trivyType,
+                run_prowler: runProwler,
+                prowler_provider: prowlerProvider,
+                prowler_target: prowlerTarget.trim(),
+                prowler_services: prowlerServices.split(',').map((s) => s.trim()).filter(Boolean),
+                prowler_compliance: prowlerCompliance.trim(),
+                prowler_aws_profile: prowlerAwsProfile.trim(),
+                prowler_gcp_project: prowlerGcpProject.trim(),
+                approve_live_cloud_prowler: approveLiveProwler,
                 risk_level: riskLevel,
                 approve_high_risk_intrusive: approveHighRisk,
               })
@@ -126,14 +213,14 @@ export function CloudAssessmentPage({
               setErr((e as Error).message)
             }
           }}
-          disabled={!selectedProjectId || (riskLevel === 'high' && !approveHighRisk)}
+          disabled={!selectedProjectId || (riskLevel === 'high' && !approveHighRisk) || (runProwler && prowlerProvider !== 'iac' && !approveLiveProwler)}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-50 font-semibold text-white"
         >
-          <Play className="w-3.5 h-3.5" /> Start Cloud &amp; Trivy Assessment
+          <Play className="w-3.5 h-3.5" /> Start Cloud, Trivy &amp; Prowler Assessment
         </button>
       </div>
 
-      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="trivy" defaultTarget="." onOpenHelp={onOpenHelp} />
+      <CommandPreviewPanel selectedProjectId={selectedProjectId} defaultTool="prowler" defaultTarget="/app/docker" onOpenHelp={onOpenHelp} />
     </div>
   )
 }

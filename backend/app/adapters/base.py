@@ -57,6 +57,7 @@ async def run_managed_subprocess(
     cwd: str,
     timeout_sec: float = 300.0,
     tool_version: str = "",
+    env: Optional[Dict[str, str]] = None,
 ) -> ExecutionResult:
     """
     Execute a validated argument list without shell=True, stream output lines to task logs,
@@ -70,6 +71,7 @@ async def run_managed_subprocess(
     proc = await asyncio.create_subprocess_exec(
         *args,
         cwd=cwd,
+        env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

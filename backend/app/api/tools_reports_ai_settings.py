@@ -15,6 +15,8 @@ from app.models.schemas import (
     AIAnalyzeRequest,
     AIConfigUpdate,
     CustomCommandPreviewRequest,
+    EmailConfigUpdate,
+    EmailSendRequest,
     GCloudConfigUpdate,
     GCloudExportRequest,
     GlobalSettingsUpdate,
@@ -426,4 +428,60 @@ async def api_gcloud_fetch_object(request: Request, gs_uri: str) -> Dict[str, An
             lambda: request.app.state.container.gcloud.download_remote_object(gs_uri)
         )
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@settings_router.get("/integrations/email/status")
+async def api_email_status(request: Request) -> Dict[str, Any]:
+    return request.app.state.container.email.get_config_public()
+
+
+@settings_router.put("/integrations/email/config")
+async def api_email_update_config(payload: EmailConfigUpdate, request: Request) -> Dict[str, Any]:
+    try:
+        return request.app.state.container.email.update_config(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@settings_router.delete("/integrations/email/password")
+async def api_email_clear_password(request: Request) -> Dict[str, Any]:
+    return request.app.state.container.email.clear_password()
+
+
+@settings_router.post("/integrations/email/test")
+async def api_email_test(request: Request) -> Dict[str, Any]:
+    return await asyncio.to_thread(request.app.state.container.email.test_connection)
+
+
+@settings_router.post("/integrations/email/send")
+async def api_email_send_report(payload: EmailSendRequest, request: Request) -> Dict[str, Any]:
+    c = request.app.state.container
+    try:
+        c.orchestrator._require_valid_project(payload.project_id)
+        if payload.format == "html":
+            fp = c.reports.generate_html(payload.project_id, run_id=payload.run_id, module=payload.module)
+        elif payload.format == "docx":
+            fp = c.reports.generate_docx(payload.project_id, run_id=payload.run_id, module=payload.module)
+        elif payload.format == "pdf":
+            fp = c.reports.generate_pdf(payload.project_id, run_id=payload.run_id, module=payload.module)
+        else:
+            import json as _json
+            from app.config import REPORTS_DIR, ensure_data_directories
+            ensure_data_directories()
+            bundle = c.reports.build_project_bundle(payload.project_id, run_id=payload.run_id, module=payload.module)
+            fp = REPORTS_DIR / f"flawhawk_{payload.project_id}.json"
+            fp.write_text(_json.dumps(bundle, indent=2), encoding="utf-8")
+        return await asyncio.to_thread(
+            lambda: c.email.send_report_file(
+                project_id=payload.project_id,
+                report_path=fp,
+                recipients=payload.recipients,
+                subject=payload.subject,
+                note=payload.note,
+                module=payload.module or "combined",
+                require_enabled=True,
+            )
+        )
+    except (ValueError, FileNotFoundError, RuntimeError, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))

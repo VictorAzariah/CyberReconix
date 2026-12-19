@@ -82,6 +82,7 @@ class ScanOrchestrator:
         findings_service: FindingsService,
         asset_repo: AssetRepository,
         burp_service: Optional[Any] = None,
+        email_service: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.scope_engine = scope_engine
@@ -90,6 +91,7 @@ class ScanOrchestrator:
         self.findings = findings_service
         self.assets = asset_repo
         self.burp = burp_service
+        self.email = email_service
         self.web_assessor = WebAssessor(rate_governor)
         self.dir_service = DirectoryDiscoveryService(rate_governor)
         self.cloud_assessor = CloudAssessor(scope_engine, rate_governor)
@@ -206,7 +208,7 @@ class ScanOrchestrator:
         if not cves or not targets:
             return 0
         nuclei = NucleiAdapter(self._get_custom_tool_paths().get("nuclei"))
-        if not nuclei.is_available():
+        if not nuclei.is_available() and not REDIS_URL:
             ctx.log(f"Specific CVE test ({', '.join(cves)}) requested, but Nuclei binary is unavailable on this host.", level="WARN")
             return 0
         created = 0
@@ -214,16 +216,34 @@ class ScanOrchestrator:
         for tgt in targets[:8]:
             await ctx.checkpoint()
             try:
-                res, n_findings = await nuclei.scan_specific_cve(ctx, tgt, ",".join(cves))
+                if nuclei.is_available():
+                    res, n_findings = await nuclei.scan_specific_cve(ctx, tgt, ",".join(cves))
+                    cmd_s, ver_s, ex_c = res.command_str, res.tool_version, res.exit_code
+                else:
+                    from app.core.celery_app import celery_web_exec_tool
+                    ctx.log(f"Dispatching Nuclei specific CVE ({','.join(cves)}) on {tgt} to worker-web queue.")
+                    rem = await asyncio.to_thread(
+                        lambda: celery_web_exec_tool.apply_async(
+                            args=("nuclei_cve", tgt),
+                            kwargs={"kwargs": {"cve_ids": ",".join(cves)}},
+                            queue="web",
+                        ).get(timeout=180)
+                    )
+                    if not rem.get("installed"):
+                        ctx.log("worker-web Nuclei unavailable.", level="WARN")
+                        continue
+                    from app.adapters.nuclei_adapter import NucleiFindingRecord
+                    n_findings = [NucleiFindingRecord(**item) for item in (rem.get("findings") or [])]
+                    cmd_s, ver_s, ex_c = str(rem.get("command_str", "")), str(rem.get("tool_version", "")), int(rem.get("exit_code", 0))
                 self._record_evidence(
                     project_id=project_id,
                     task_id=ctx.task_id,
                     artifact_type="nuclei_specific_cve_jsonl",
                     tool="nuclei",
-                    tool_version=res.tool_version,
+                    tool_version=ver_s,
                     target=tgt,
-                    executed_command=res.command_str,
-                    summary=f"CVEs={','.join(cves)}, matches={len(n_findings)}, exit={res.exit_code}",
+                    executed_command=cmd_s,
+                    summary=f"CVEs={','.join(cves)}, matches={len(n_findings)}, exit={ex_c}",
                 )
                 for nf in n_findings:
                     self.findings.upsert_finding(
@@ -238,8 +258,8 @@ class ScanOrchestrator:
                         evidence=f"Targeted CVE Check ({', '.join(cves)}) | Template: {nf.template_id} | Matched: {nf.matched_at}",
                         affected_endpoint=nf.matched_at or tgt,
                         detection_tool="nuclei",
-                        tool_version=res.tool_version,
-                        assessment_method=res.command_str,
+                        tool_version=ver_s,
+                        assessment_method=cmd_s,
                         recommended_fix="Patch or mitigate the confirmed CVE according to vendor security advisories.",
                         references=nf.reference,
                         finding_category="cve_specific",
@@ -299,16 +319,27 @@ class ScanOrchestrator:
         return created
 
     def _finish_run(self, project_id: str, run_id: str, status: str = "completed") -> None:
+        mode = "scan"
         with self.db.connection() as conn:
             cnt_row = conn.execute(
                 "SELECT COUNT(*) AS c FROM findings WHERE project_id = ? AND assessment_run_id = ?",
                 (project_id, run_id),
             ).fetchone()
             cnt = int(cnt_row["c"]) if cnt_row else 0
+            r_row = conn.execute("SELECT mode FROM assessment_runs WHERE id = ?", (run_id,)).fetchone()
+            if r_row:
+                mode = str(r_row["mode"] or "scan")
             conn.execute(
                 "UPDATE assessment_runs SET status = ?, findings_count = ?, finished_at = ? WHERE id = ?",
                 (status, cnt, utcnow_iso(), run_id),
             )
+        if self.email is not None and status in ("completed", "failed"):
+            import threading
+            threading.Thread(
+                target=self.email.send_scan_completion_if_enabled,
+                args=(project_id, run_id, mode, status),
+                daemon=True,
+            ).start()
 
     def _record_evidence(
         self,
@@ -566,7 +597,44 @@ class ScanOrchestrator:
                     self.db.record_tool_execution("nuclei", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
                     ctx.log(f"Nuclei stage encountered an error ({exc}); continuing remaining web pipeline stages.", level="WARN")
             else:
-                ctx.log("Nuclei binary not installed; built-in safe HTTP/TLS checks completed.", level="INFO")
+                if REDIS_URL:
+                    try:
+                        from app.adapters.nuclei_adapter import NucleiFindingRecord
+                        from app.core.celery_app import celery_web_exec_tool
+                        ctx.update(phase=f"stage2_nuclei_{prof.nuclei_mode}_worker", tool="nuclei")
+                        t0 = time.monotonic()
+                        extra_nuclei = split_safe_custom_args(str((custom_tool_args or {}).get("nuclei") or ""))
+                        rem_n = await asyncio.to_thread(
+                            lambda: celery_web_exec_tool.apply_async(
+                                args=("nuclei", url),
+                                kwargs={"kwargs": {"rate_limit_rps": float(prof.nuclei_rate_limit), "risk_level": risk_level, "extra_args": extra_nuclei or None}},
+                                queue="web",
+                            ).get(timeout=240)
+                        )
+                        if rem_n.get("installed"):
+                            n_findings = [NucleiFindingRecord(**item) for item in (rem_n.get("findings") or [])]
+                            self.db.record_tool_execution("nuclei", status="completed" if int(rem_n.get("exit_code", 0)) == 0 else "failed", error=str(rem_n.get("stderr", ""))[:200], duration_sec=time.monotonic() - t0)
+                            self._record_evidence(
+                                project_id=project_id, task_id=ctx.task_id, artifact_type="nuclei_jsonl",
+                                tool="nuclei", tool_version=str(rem_n.get("tool_version", "")), target=url,
+                                executed_command=str(rem_n.get("command_str", "")), summary=f"Findings={len(n_findings)}, exit={rem_n.get('exit_code', 0)}",
+                            )
+                            for nf in n_findings:
+                                self.findings.upsert_finding(
+                                    project_id=project_id, asset=url, ip_address=ip_address, domain=domain, port=port,
+                                    service="http/https", title=nf.name, description=nf.description or f"Nuclei detection ({nf.template_id})",
+                                    severity=nf.severity, confidence="medium", cve=nf.cve, cwe=nf.cwe,
+                                    evidence=f"Template: {nf.template_id} | Matched: {nf.matched_at}",
+                                    affected_endpoint=nf.matched_at or url, detection_tool="nuclei",
+                                    tool_version=str(rem_n.get("tool_version", "")), assessment_method=str(rem_n.get("command_str", "")),
+                                    recommended_fix="Review template exposure details and apply configuration hardening.",
+                                    references=nf.reference, assessment_run_id=run_id,
+                                )
+                                findings_created += 1
+                    except Exception as exc:
+                        ctx.log(f"worker-web Nuclei dispatch failed ({exc}); continuing remaining web pipeline stages.", level="WARN")
+                else:
+                    ctx.log("Nuclei binary not installed; built-in safe HTTP/TLS checks completed.", level="INFO")
 
         # Stage 3: Directory Discovery (PathPlunderer common.txt -> Gobuster -> Feroxbuster -> Built-in)
         dir_summary: Dict[str, Any] = {}
@@ -618,22 +686,42 @@ class ScanOrchestrator:
             katana = KatanaAdapter(custom_paths.get("katana"))
             t0 = time.monotonic()
             try:
-                crawl_res = await katana.crawl(
-                    ctx,
-                    self.rate_governor,
-                    url,
-                    depth=2,
-                    rate_limit_rps=min(self.scope_engine.get_scope(project_id).rate_limit_rps, self.rate_governor.global_rps),
-                    proxy_url=eff_proxy,
-                )
-                self.db.record_tool_execution("katana" if crawl_res.get("tool_used") == "katana" else "builtin_crawler", status="completed", duration_sec=time.monotonic() - t0)
-                if crawl_res.get("execution"):
-                    ex = crawl_res["execution"]
-                    self._record_evidence(
-                        project_id=project_id, task_id=ctx.task_id, artifact_type="katana_jsonl",
-                        tool="katana", tool_version=ex.tool_version, target=url,
-                        executed_command=ex.command_str, summary=f"Endpoints={len(crawl_res.get('endpoints') or [])}, JS={len(crawl_res.get('js_files') or [])}",
+                if not katana.is_available() and REDIS_URL:
+                    from app.core.celery_app import celery_web_exec_tool
+                    rem_k = await asyncio.to_thread(
+                        lambda: celery_web_exec_tool.apply_async(
+                            args=("katana", url),
+                            kwargs={"kwargs": {"depth": 2, "rate_limit_rps": min(self.scope_engine.get_scope(project_id).rate_limit_rps, self.rate_governor.global_rps)}},
+                            queue="web",
+                        ).get(timeout=180)
                     )
+                    if rem_k.get("installed"):
+                        crawl_res = rem_k
+                        self.db.record_tool_execution("katana", status="completed", duration_sec=time.monotonic() - t0)
+                        meta_k = rem_k.get("execution_meta") or {}
+                        self._record_evidence(
+                            project_id=project_id, task_id=ctx.task_id, artifact_type="katana_jsonl",
+                            tool="katana", tool_version=str(meta_k.get("tool_version", "")), target=url,
+                            executed_command=str(meta_k.get("command_str", "")),
+                            summary=f"Endpoints={len(rem_k.get('endpoints') or [])}, JS={len(rem_k.get('js_files') or [])}",
+                        )
+                else:
+                    crawl_res = await katana.crawl(
+                        ctx,
+                        self.rate_governor,
+                        url,
+                        depth=2,
+                        rate_limit_rps=min(self.scope_engine.get_scope(project_id).rate_limit_rps, self.rate_governor.global_rps),
+                        proxy_url=eff_proxy,
+                    )
+                    self.db.record_tool_execution("katana" if crawl_res.get("tool_used") == "katana" else "builtin_crawler", status="completed", duration_sec=time.monotonic() - t0)
+                    if crawl_res.get("execution"):
+                        ex = crawl_res["execution"]
+                        self._record_evidence(
+                            project_id=project_id, task_id=ctx.task_id, artifact_type="katana_jsonl",
+                            tool="katana", tool_version=ex.tool_version, target=url,
+                            executed_command=ex.command_str, summary=f"Endpoints={len(crawl_res.get('endpoints') or [])}, JS={len(crawl_res.get('js_files') or [])}",
+                        )
             except Exception as exc:
                 self.db.record_tool_execution("katana", status="failed", error=str(exc), duration_sec=time.monotonic() - t0)
 
@@ -711,6 +799,17 @@ class ScanOrchestrator:
                     ww_res, ww_tech = await run_whatweb_fingerprint(ctx, ww_bin, url)
                     self.db.record_tool_execution("whatweb", status="completed" if ww_res.exit_code == 0 else "failed")
                     all_tech = sorted(set(all_tech + ww_tech))
+                except Exception:
+                    pass
+            elif REDIS_URL:
+                try:
+                    from app.core.celery_app import celery_web_exec_tool
+                    rem_ww = await asyncio.to_thread(
+                        lambda: celery_web_exec_tool.apply_async(args=("whatweb", url), queue="web").get(timeout=90)
+                    )
+                    if rem_ww.get("installed"):
+                        self.db.record_tool_execution("whatweb", status="completed" if int(rem_ww.get("exit_code", 0)) == 0 else "failed")
+                        all_tech = sorted(set(all_tech + list(rem_ww.get("tech") or [])))
                 except Exception:
                     pass
 
@@ -1784,8 +1883,76 @@ class ScanOrchestrator:
                             assessment_run_id=run_id,
                         )
 
+                prowler_result: Optional[Dict[str, Any]] = None
+                if req.run_prowler:
+                    await ctx.checkpoint()
+                    ctx.update(phase=f"prowler_{req.prowler_provider}_cspm", tool="prowler")
+                    custom_prowler = self._get_custom_tool_paths().get("prowler")
+                    t0 = time.monotonic()
+                    pr = await self.cloud_assessor.run_prowler_assessment(
+                        ctx,
+                        req.prowler_provider,
+                        target_path=req.prowler_target,
+                        services=req.prowler_services or None,
+                        compliance=req.prowler_compliance,
+                        aws_profile=req.prowler_aws_profile,
+                        gcp_project_id=req.prowler_gcp_project,
+                        approve_live_cloud=req.approve_live_cloud_prowler,
+                        custom_prowler_path=custom_prowler,
+                    )
+                    self.db.record_tool_execution(
+                        "prowler",
+                        status="completed" if pr.get("installed") and not pr.get("blocked") else "failed",
+                        error=str(pr.get("error") or "")[:200],
+                        duration_sec=time.monotonic() - t0,
+                    )
+                    if pr.get("command_str"):
+                        self._record_evidence(
+                            project_id=req.project_id,
+                            task_id=ctx.task_id,
+                            artifact_type="prowler_ocsf_json",
+                            tool="prowler",
+                            tool_version=str(pr.get("tool_version", "")),
+                            target=req.prowler_target or req.prowler_provider,
+                            executed_command=str(pr.get("command_str", "")),
+                            summary=f"Provider={req.prowler_provider}, fail_findings={len(pr.get('records') or [])}, exit={pr.get('exit_code')}",
+                        )
+                    prowler_result = {
+                        "provider": req.prowler_provider,
+                        "installed": bool(pr.get("installed")),
+                        "blocked": bool(pr.get("blocked")),
+                        "count": len(pr.get("records") or []),
+                        "error": pr.get("error") or "",
+                    }
+                    for rec in pr.get("records") or []:
+                        self.findings.upsert_finding(
+                            project_id=req.project_id,
+                            asset=rec.resource_uid or req.prowler_target or req.prowler_provider,
+                            title=f"[Prowler {rec.provider.upper()}] {rec.title}",
+                            description=rec.description or rec.risk_details or f"Prowler check {rec.finding_id} failed.",
+                            severity=rec.severity,
+                            confidence="high",
+                            evidence=(
+                                f"Check: {rec.finding_id} | Service: {rec.service} | Region: {rec.region or 'global'} | "
+                                f"Resource: {rec.resource_uid or 'N/A'}"
+                                + (f" | Compliance: {', '.join(rec.compliance[:3])}" if rec.compliance else "")
+                            ),
+                            affected_endpoint=rec.resource_uid or req.prowler_target or req.prowler_provider,
+                            detection_tool="prowler",
+                            tool_version=str(pr.get("tool_version", "")),
+                            assessment_method=str(pr.get("command_str") or f"prowler {req.prowler_provider} -M json-ocsf"),
+                            recommended_fix=rec.remediation,
+                            finding_category="cloud",
+                            assessment_run_id=run_id,
+                        )
+
                 self._finish_run(req.project_id, run_id, "completed")
-                return {"cloud_dns": cloud_dns_results, "storage_metadata": storage_results, "trivy": trivy_results}
+                return {
+                    "cloud_dns": cloud_dns_results,
+                    "storage_metadata": storage_results,
+                    "trivy": trivy_results,
+                    "prowler": prowler_result,
+                }
             except Exception:
                 self._finish_run(req.project_id, run_id, "failed")
                 raise
@@ -1847,11 +2014,59 @@ class ScanOrchestrator:
                     cloud_dns = await self.cloud_assessor.inspect_domain_cloud_dns(dom)
 
                     all_sub_set = sorted(set(disc["discovered_subdomains"]) | set(eg_data.get("subdomains") or []))
+                    # Optional Subfinder / Amass / dnsx passive enrichment (local or Docker worker-web)
+                    custom_p = self._get_custom_tool_paths()
+                    sub_bin = _find(["subfinder"], custom_p.get("subfinder"))
+                    if sub_bin:
+                        try:
+                            from app.adapters.additional_tools import run_subfinder_passive
+                            sf_res, sf_subs = await run_subfinder_passive(ctx, sub_bin, dom)
+                            self.db.record_tool_execution("subfinder", status="completed" if sf_res.exit_code == 0 else "failed")
+                            all_sub_set = sorted(set(all_sub_set) | set(sf_subs))
+                        except Exception:
+                            pass
+                    elif REDIS_URL:
+                        try:
+                            from app.core.celery_app import celery_web_exec_tool
+                            rem_sf = await asyncio.to_thread(lambda: celery_web_exec_tool.apply_async(args=("subfinder", dom), queue="web").get(timeout=120))
+                            if rem_sf.get("installed"):
+                                self.db.record_tool_execution("subfinder", status="completed")
+                                all_sub_set = sorted(set(all_sub_set) | set(rem_sf.get("subdomains") or []))
+                        except Exception:
+                            pass
+                    amass_bin = _find(["amass"], custom_p.get("amass"))
+                    if amass_bin:
+                        try:
+                            from app.adapters.additional_tools import run_amass_passive
+                            am_res, am_subs = await run_amass_passive(ctx, amass_bin, dom)
+                            self.db.record_tool_execution("amass", status="completed" if am_res.exit_code == 0 else "failed")
+                            all_sub_set = sorted(set(all_sub_set) | set(am_subs))
+                        except Exception:
+                            pass
+                    dnsx_bin = _find(["dnsx"], custom_p.get("dnsx"))
+                    dnsx_records: List[Dict[str, Any]] = []
+                    if dnsx_bin:
+                        try:
+                            from app.adapters.additional_tools import run_dnsx_records
+                            dx_res, dnsx_records = await run_dnsx_records(ctx, dnsx_bin, dom)
+                            self.db.record_tool_execution("dnsx", status="completed" if dx_res.exit_code == 0 else "failed")
+                        except Exception:
+                            pass
+                    elif REDIS_URL:
+                        try:
+                            from app.core.celery_app import celery_web_exec_tool
+                            rem_dx = await asyncio.to_thread(lambda: celery_web_exec_tool.apply_async(args=("dnsx", dom), queue="web").get(timeout=90))
+                            if rem_dx.get("installed"):
+                                dnsx_records = list(rem_dx.get("records") or [])
+                                self.db.record_tool_execution("dnsx", status="completed")
+                        except Exception:
+                            pass
                     summary_domains.append({
                         "domain": dom,
                         "subdomains_found": len(all_sub_set),
                         "cloud_indicators": cloud_dns["cloud_indicators"],
                         "axfr_allowed": dns_sec["axfr_allowed"],
+                        "dnsx_records": len(dnsx_records),
                     })
 
                     # Stage 3 & 4: Active Approval Gate + Asset Correlation

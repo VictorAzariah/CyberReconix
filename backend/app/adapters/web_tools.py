@@ -30,6 +30,7 @@ from app.adapters.path_discovery import (
     find_pathplunderer,
 )
 from app.adapters.trivy_adapter import build_trivy_command, find_trivy
+from app.adapters.prowler_adapter import build_prowler_command, find_prowler
 from app.config import detect_common_wordlist, find_executable
 from app.core.task_engine import TaskContext
 
@@ -85,6 +86,12 @@ TOOL_COMMAND_PRESETS: Dict[str, List[Dict[str, Any]]] = {
         {"id": "light", "label": "Light (routes.kite @ 1 conn)", "description": "Conservative Kiterunner API probe using bundled routes.kite", "options": {"rate_limit_rps": 2}, "extra_args": ["-x", "1"]},
         {"id": "normal", "label": "Normal (routes.kite Standard)", "description": "Bundled `routes.kite` discovery at balanced concurrency", "options": {"rate_limit_rps": 4}, "extra_args": ["-x", "2"]},
         {"id": "aggressive", "label": "Aggressive (Full routes.kite)", "description": "Higher bounded route throughput against scoped APIs", "options": {"rate_limit_rps": 8}, "extra_args": ["-x", "4", "--timeout", "10s"]},
+    ],
+    "prowler": [
+        {"id": "light", "label": "Light (IaC Critical/High)", "description": "Local Terraform/Dockerfile/K8s scan filtered to critical/high via Trivy backend", "options": {"provider": "iac", "severity": ["critical", "high"]}, "extra_args": []},
+        {"id": "normal", "label": "Normal (Full IaC / CSPM)", "description": "Standard Prowler v5 read-only OCSF JSON audit", "options": {"provider": "iac"}, "extra_args": []},
+        {"id": "aggressive", "label": "Aggressive (All Checks + Compliance)", "description": "Full non-destructive CSPM audit across all severities", "options": {"provider": "aws", "severity": ["critical", "high", "medium", "low"]}, "extra_args": []},
+        {"id": "iac", "label": "IaC Local Repository (Zero Creds)", "description": "Scan local IaC templates & Dockerfiles without cloud keys", "options": {"provider": "iac"}, "extra_args": []},
     ],
 }
 
@@ -199,7 +206,7 @@ def get_tool_presets_catalog() -> Dict[str, List[Dict[str, Any]]]:
         "nmap", "nuclei", "pathplunderer", "endpointgalaxy", "katana", "wapiti", "offat",
         "httpx", "whatweb", "nikto", "testssl", "sslscan", "ssh_audit", "dnsx", "subfinder",
         "sqlmap", "ghauri", "kiterunner", "arjun", "schemathesis", "pynt", "gobuster",
-        "feroxbuster", "trivy", "zap", "gcloud", "bloodhound_python",
+        "feroxbuster", "trivy", "prowler", "zap", "gcloud", "bloodhound_python",
     ]
     out: Dict[str, List[Dict[str, Any]]] = {}
     for t in default_tools:
@@ -253,6 +260,10 @@ def build_validated_custom_command(tool: str, target: str, options: Dict[str, An
         b = find_trivy() or "trivy"
         ttype = str(eff_opts.get("target_type", "fs"))
         args = build_trivy_command(b, ttype, t)
+    elif tool == "prowler":
+        b = find_prowler() or "prowler"
+        prov = str(eff_opts.get("provider") or ("iac" if preset_id in ("light", "normal", "iac") else "aws"))
+        args = build_prowler_command(b, prov, target_path=t, severity=eff_opts.get("severity"))
     elif tool == "gobuster":
         b = find_gobuster() or "gobuster"
         args = build_safe_gobuster_command(b, t, wl, rate_limit_rps=min(rate, 10.0))
@@ -282,7 +293,8 @@ def build_validated_custom_command(tool: str, target: str, options: Dict[str, An
     elif tool == "sslscan":
         args = ["sslscan", "--no-colour", f"{t}:{int(eff_opts.get('port', 443))}"]
     elif tool == "testssl":
-        args = ["testssl.sh", "--fast" if preset_id == "light" else "--severity", "LOW", t]
+        t_bin = find_executable(["testssl.sh", "testssl"]) or "testssl"
+        args = [t_bin, "--fast" if preset_id == "light" else "--severity", "LOW", t]
     elif tool == "nikto":
         args = ["nikto", "-h", t, "-maxtime", "120s" if preset_id == "light" else "240s", "-Format", "json"]
     elif tool == "subfinder":

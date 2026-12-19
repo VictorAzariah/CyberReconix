@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 APP_NAME = "FlawHawk"
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.0"
 APP_TAGLINE = "Find the Flaw. Prove the Risk."
 APP_SUBTITLE = "Automated Vulnerability Assessment"
 

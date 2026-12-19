@@ -152,12 +152,17 @@ class PyntAdapter:
         args = [self.binary, "newman", "--collection", postman_file, "--no-proxy-export", "--return-error", "never"]
         with tempfile.TemporaryDirectory(prefix="flawhawk_pynt_") as tmpdir:
             res = await run_managed_subprocess(ctx, args, cwd=tmpdir, timeout_sec=timeout_sec, tool_version=ver)
+        combined = f"{res.stdout}\n{res.stderr}"
+        note = ""
+        if "DockerNotAvailableException" in combined or "docker" in combined.lower() and "no such file" in combined.lower():
+            note = "Pynt CLI requires Docker CLI/daemon access on the execution host (kept disabled inside sandboxed worker-web for least privilege). Run `pynt` on host/WSL with Docker Desktop."
         return {
             "installed": True,
             "executed": res.exit_code == 0,
             "tool_version": ver,
             "command": res.command_str,
             "exit_code": res.exit_code,
-            "output_tail": (res.stdout or res.stderr)[-1500:],
+            "output_tail": combined.strip()[-1500:],
+            "note": note,
             "findings": [],
         }
