@@ -13,7 +13,6 @@
   <p>
     <a href="DOCKER_SETUP.md"><img src="https://img.shields.io/badge/docker-9%20containers-0EA5E9?style=plastic&logo=docker&logoColor=white&labelColor=111827" alt="Docker Compose 9 Containers" /></a>
     <a href="TOOL_INVENTORY.md"><img src="https://img.shields.io/badge/tools-45%20integrated-10B981?style=plastic&logo=kalilinux&logoColor=white&labelColor=111827" alt="45 Integrated Tools" /></a>
-    <a href="TOOL_INVENTORY.md"><img src="https://img.shields.io/badge/cloud-Prowler%20v5-F59E0B?style=plastic&logo=icloud&logoColor=white&labelColor=111827" alt="Prowler v5 CSPM" /></a>
     <a href="TOOL_INVENTORY.md"><img src="https://img.shields.io/badge/wordlists-76%20bundled-8B5CF6?style=plastic&logo=gnubash&logoColor=white&labelColor=111827" alt="76 Bundled Wordlists" /></a>
     <a href="AI_PRIVACY.md"><img src="https://img.shields.io/badge/local%20AI-qwen3.5%3A2b-A855F7?style=plastic&logo=ollama&logoColor=white&labelColor=111827" alt="Local AI qwen3.5:2b" /></a>
   </p>
